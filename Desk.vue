@@ -3,7 +3,7 @@ import { provide, watch, onUnmounted } from 'vue'
 import { NColumn, NRow, NText, NButton, NInput } from 'vue-nona-compat'
 import TicketEditor from './TicketEditor.vue'
 import { useTickets } from './tickets.js'
-const { query, onlyOpen, reverse, page, pages, rows, matches, draft, history, error, edit, save, undo } = useTickets()
+const { query, onlyOpen, reverse, page, pages, rows, matches, draft, history, error, edit, updateDraft, save, undo } = useTickets()
 provide('validation', error)
 watch(matches, items => console.log('matched', items.length), { flush: 'post' })
 onUnmounted(() => console.log('closed'))
@@ -28,7 +28,7 @@ onUnmounted(() => console.log('closed'))
       <NButton :disabled="page === 1" @click="page--">Назад</NButton>
       <NButton :disabled="page === pages" @click="page++">Далее</NButton>
     </NRow>
-    <TicketEditor v-if="draft" :draft="draft" @change="draft = $event" @save="save" @cancel="draft = null">
+    <TicketEditor v-if="draft" :draft="draft" @change="updateDraft" @save="save" @cancel="draft = null">
       <NText>{{ draft.id ? 'Редактор №' + draft.id : 'Новая заявка' }}</NText>
     </TicketEditor>
     <NText v-else>История: {{ history.slice(-5).map(change => '№' + change.id).join(' · ') }}</NText>

@@ -31,7 +31,13 @@ export function useTickets() {
     error.value = ''
     draft.value = item ? { ...item } : { id: 0, title: '', closed: false, urgent: false }
   }
+  function updateDraft(change) {
+    if (!draft.value) return
+    if (typeof change === 'string') draft.value[change] = !draft.value[change]
+    else draft.value.title = change.title
+  }
   function save() {
+    if (!draft.value) return
     const ticket = { ...draft.value, title: draft.value.title.trim() }
     if (!ticket.title) {
       error.value = 'Введите название'
@@ -52,5 +58,5 @@ export function useTickets() {
       ? items.value.map(t => t.id === change.id ? change.before : t)
       : items.value.filter(t => t.id !== change.id)
   }
-  return { query, onlyOpen, reverse, page, pages, rows, matches, draft, history, error, edit, save, undo }
+  return { query, onlyOpen, reverse, page, pages, rows, matches, draft, history, error, edit, updateDraft, save, undo }
 }

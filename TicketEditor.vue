@@ -6,7 +6,7 @@ const emit = defineEmits(['change', 'save', 'cancel'])
 const error = inject('validation')
 const title = computed({
   get: () => props.draft.title,
-  set: title => emit('change', { ...props.draft, title })
+  set: title => emit('change', { title })
 })
 </script>
 <template>
@@ -15,8 +15,8 @@ const title = computed({
     <NInput v-model="title" placeholder="Название" />
     <NText>{{ error || ((draft.closed ? 'Закрыта' : 'Открыта') + ' · ' + (draft.urgent ? 'Срочный' : 'Обычный')) }}</NText>
     <NRow :gap="6">
-      <NButton @click="emit('change', { ...draft, closed: !draft.closed })">Статус</NButton>
-      <NButton @click="emit('change', { ...draft, urgent: !draft.urgent })">Приоритет</NButton>
+      <NButton @click="emit('change', 'closed')">Статус</NButton>
+      <NButton @click="emit('change', 'urgent')">Приоритет</NButton>
       <NButton @click="emit('save')">Сохранить</NButton>
       <NButton @click="emit('cancel')">Отмена</NButton>
     </NRow>
