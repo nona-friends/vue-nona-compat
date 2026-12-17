@@ -26,40 +26,14 @@ for (const bad of ['<div/>','<NText v-html="a"/>','<Unknown/>']) {
 }
 assert.doesNotMatch(compile(fixture('<NText>A</NText>'.repeat(30)), 'Static.vue'), /createStaticVNode/)
 
-let window, subscriptions = 0
-class Element {
-  constructor(type, props, children) {
-    this.type = type
-    this.props = props
-    this.children = children
-    this.events = {}
-  }
-  on(key, fn) {
-    assert.ok(!this.events[key])
-    this.events[key] = fn
-    subscriptions++
-    return () => { subscriptions--; delete this.events[key] }
-  }
-  update(p) { Object.assign(this.props, p) }
-  setChildren(c) { this.children = c }
-  dispose() { this.dead = true }
-  all(type) {
-    return [ ...(this.type === type ? [this] : []), ...this.children.flatMap(c => c.all(type)) ]
-  }
-}
-class Window {
-  constructor(opts) { window = this; this.opts = opts }
-  setRoot(el) { this.root = el; return this }
-  open() {}
-  dispose() { this.dead = true }
-}
-const gui = { Window, Element }
+import { createTestGui } from './test-gui.mjs'
+const { gui, all, subscriptions, close } = createTestGui()
 const logs = []
 runInNewContext(readFileSync('out/demo.js','utf8'), {
   console: { log: (...args) => logs.push(args.join(' ')), error: console.error },
   process: { getBuiltinModule(name) { assert.equal(name,'nona:gui'); return gui } }
 })
-const all = type => window.root.all(type)
+
 const input = all('entry')[0]
 const settle = () => new Promise(resolve => setImmediate(resolve))
 async function search(text) {
@@ -82,21 +56,21 @@ await search(' ГЕН ')
 assert.ok(labels().includes('Генератор') && !labels().includes('Сервер'))
 await search('нет')
 assert.ok(labels().includes('Ничего не найдено'))
-assert.equal(subscriptions, 2)
+assert.equal(subscriptions(), 2)
 for (let i = 0; i < 100; i++) {
   await search('')
-  assert.equal(subscriptions, 4)
+  assert.equal(subscriptions(), 4)
   await search('нет')
-  assert.equal(subscriptions, 2)
+  assert.equal(subscriptions(), 2)
 }
 await search('')
 assert.equal(all('row').length, 2)
 all('button')[1].events.activate()
 await settle()
 assert.equal(logs.at(-1), 'rows 2-,1+')
-window.opts.onEvent({ type: 'close' })
+close()
 assert.equal(logs.at(-1), 'closed')
-assert.equal(subscriptions, 0)
+assert.equal(subscriptions(), 0)
 
 const model = ref('A')
 const listening = ref(true)
@@ -149,5 +123,5 @@ const closing = app.applied()
 app.unmount()
 await closing
 assert.equal(field.props.text, 'closing')
-assert.equal(subscriptions, 0)
+assert.equal(subscriptions(), 0)
 console.log('PASS tree, SFC, demo, 100 cycles, model, close')
