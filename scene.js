@@ -1,0 +1,92 @@
+import { createRenderer, nextTick } from '@vue/runtime-core'
+import { host, node } from './tree.js'
+
+function attributes(n) {
+  const p = n.props
+  if (n.type === 'entry') return { text: p.modelValue || '', accessibleName: p.placeholder || '', height: 40 }
+  if (n.type === 'button') return { text: n.text, enabled: !p.disabled, height: 40, width: 160 }
+  if (n.type === 'text' || n.type === '#text') return { text: n.text, height: 32, fontSize: 16, width: 'fill' }
+  return { gap: Number(p.gap || 0), padding: Number(p.padding || 0), align: 'stretch' }
+}
+
+export function application(gui, component, options) {
+  const root = node('column')
+  let live = new Set()
+  let pending = null
+  let closed = false
+  let mounted = false
+  function sync(n, seen) {
+    const children = []
+    for (const child of n.children) {
+      if (child.type === '#comment' || (child.type === '#text' && !child.text)) continue
+      if (n.type === 'text' || n.type === 'button') continue
+      children.push(sync(child, seen))
+    }
+    const props = attributes(n)
+    if (n.type === 'text' || n.type === 'button' || n.type === '#text') {
+      props.text = n.text + n.children.map(c => c.type === '#text' ? c.text : '').join('')
+    }
+    if (!n.widget) {
+      n.widget = new gui.Element(n.type === '#text' ? 'text' : n.type, props, children)
+      if (n.type === 'button') n.off = n.widget.on('activate', () => {
+        if (!n.props.disabled && n.props.onClick) n.props.onClick()
+      })
+      if (n.type === 'entry') n.off = n.widget.on('input', event => {
+        n.prev.text = event.text
+        const update = n.props['onUpdate:modelValue']
+        if (update) update(event.text)
+      })
+    } else {
+      const patch = {}
+      for (const key of Object.keys(props)) if (props[key] !== n.prev[key]) patch[key] = props[key]
+      if (Object.keys(patch).length) n.widget.update(patch)
+      if (children.length !== n.last.length || children.some((c,i) => c !== n.last[i])) {
+        n.widget.setChildren(children)
+      }
+    }
+    n.prev = props
+    n.last = children
+    seen.add(n)
+    return n.widget
+  }
+  function commit() {
+    pending = null
+    if (closed) return
+    const seen = new Set()
+    sync(root, seen)
+    for (const n of live) if (!seen.has(n)) {
+      if (n.off) n.off()
+      n.widget.dispose()
+    }
+    live = seen
+  }
+  const ops = { ...host }
+  for (const key of ['setText','setElementText','insert','remove','patchProp']) {
+    ops[key] = (...args) => {
+      host[key](...args)
+      if (mounted && !closed && !pending) pending = nextTick().then(commit)
+    }
+  }
+  const app = createRenderer(ops).createApp(component)
+  function unmount() {
+    if (closed) return
+    closed = true
+    app.unmount()
+    for (const n of live) if (n.off) n.off()
+    live.clear()
+    win.dispose()
+  }
+  const win = new gui.Window({ ...options, onEvent(event) {
+    if (event.type === 'close') unmount()
+  } })
+  return {
+    mount() {
+      app.mount(root)
+      commit()
+      win.setRoot(root.widget).open()
+      mounted = true
+    },
+    unmount,
+    applied() { return nextTick().then(() => pending) }
+  }
+}

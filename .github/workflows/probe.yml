@@ -1,0 +1,30 @@
+name: Vue on Nona v0.38.0
+on:
+  workflow_dispatch:
+  push:
+    paths: ['probe.js','state.js','renderer.js','.github/workflows/probe.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [probe, state, renderer]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+      - run: node -v && npm ci && npm test
+      - if: matrix.target == 'probe'
+        run: npm run elf
+      - if: matrix.target != 'probe'
+        run: |
+          node build.mjs ${{ matrix.target }}
+          node out/${{ matrix.target }}.js
+          bash elf.sh out/${{ matrix.target }}.js "PASS ${{ matrix.target }}"

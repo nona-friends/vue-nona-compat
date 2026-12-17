@@ -1,0 +1,30 @@
+name: GTK on Nona v0.38.0
+on:
+  workflow_dispatch:
+  push:
+    paths: ['*.js','*.mjs','*.vue','*.sh','package*.json','.github/workflows/gui.yml']
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [counter, demo]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+      - run: npm ci && npm test && node build.mjs ${{ matrix.target }}
+      - run: bash elf.sh out/${{ matrix.target }}.js gui
+      - run: |
+          docker run --rm -v "$PWD/out/native:/native:ro" -v "$PWD/desktop.sh:/desktop.sh:ro" ubuntu:24.04 bash /desktop.sh ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}-linux-x64
+          path: out/native
