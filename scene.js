@@ -35,6 +35,11 @@ export function application(gui, component, options) {
         n.prev.text = event.text
         const update = n.props['onUpdate:modelValue']
         if (update) update(event.text)
+        // A rejected edit leaves the parent ref unchanged, so Vue may
+        // issue no patch. Reconcile against the final value for this turn.
+        if ('modelValue' in n.props && !closed && !pending) {
+          pending = Promise.resolve().then(() => nextTick()).then(commit)
+        }
       })
     } else {
       const patch = {}
