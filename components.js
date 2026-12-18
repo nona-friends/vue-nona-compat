@@ -1,4 +1,4 @@
-import { h } from 'vue'
+import { h, Text, Comment, Fragment } from 'vue'
 
 function layout(type) {
   return (_, { attrs, slots }) => h(type, attrs, slots.default?.())
@@ -6,7 +6,15 @@ function layout(type) {
 export const NRow = layout('row')
 export const NColumn = layout('column')
 function label(slots) {
-  return (slots.default?.() || []).map(v => v.children).join('')
+  function text(value) {
+    if (Array.isArray(value)) return value.map(text).join('')
+    if (value == null || typeof value === 'boolean') return ''
+    if (typeof value === 'string' || typeof value === 'number') return String(value)
+    if (value.type === Comment) return ''
+    if (value.type === Text || value.type === Fragment) return text(value.children)
+    throw Error('NText and NButton accept text and fragments of text only')
+  }
+  return text(slots.default?.())
 }
 export const NText = (_, { slots }) => h('text', null, label(slots))
 export const NButton = {
