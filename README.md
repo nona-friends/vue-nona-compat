@@ -9,12 +9,12 @@
 ### Подключение из своего проекта
 
 Из checkout этой версии выполните `npm ci`, затем `npm pack`.
-Скопируйте полученный архив `vue-nona-compat-0.0.1.tgz` в новый проект.
+Скопируйте полученный архив `vue-nona-compat-0.1.0.tgz` в новый проект.
 В новом каталоге выполните:
 
 ```sh
 npm init -y
-npm install ./vue-nona-compat-0.0.1.tgz
+npm install ./vue-nona-compat-0.1.0.tgz
 npx --no-install vue-nona-build entry.js bundle.js
 # Ubuntu 24.04 x64 with GTK installed:
 npx --no-install vue-nona-build entry.js app --elf
@@ -29,6 +29,11 @@ npx --no-install vue-nona-build entry.js app --elf
 
 Команда `npm run test:consumer` тестирует установку локального архива
 в отдельный проект, офлайн-переустановку по lock-файлу и пересборку SFC.
+
+Команда `bash ci/build-external-desk.sh` собирает весь диспетчер в отдельном
+проекте из архива текущей версии и сохраняет ELF в `out/native`.
+Для проверки только JavaScript-сборки передайте аргумент `bundle`.
+Lock-файл внешнего проекта сохраняется в `out/receipts/consumer-lock.json`.
 
 В корне проекта выполните `npm ci`, затем `npm test` для проверки
 скомпилированного приложения с тестовыми Window и Element. Для запуска
@@ -84,6 +89,13 @@ docker run --rm -v "$PWD/out/native:/native:ro" -v "$PWD/desktop.sh:/desktop.sh:
 шаблон вместе с script setup. Входящие компоненты импортируйте явно
 в PascalCase. tree.js задаёт операции над логическим деревом, scene.js
 сравнивает его с сохранёнными Element, components.js реализует компоненты.
+Перестановка keyed-узлов внутри одного контейнера сохраняет экземпляры
+нативных виджетов. Перенос существующего виджета между разными контейнерами
+не входит в поддержанный сценарий этой версии. Операции Element выполняются
+за один проход после Vue flush, но Nona v0.38.0 применяет отдельные операции;
+единой атомарной транзакции всей сцены пока нет.
+Используйте `Ctrl+R` в диспетчере для сортировки с сохранением фокуса
+и выделения в поле поиска.
 Руководства [Window](https://github.com/40oleg/nona/blob/v0.38.0/docs/gui.md)
 и [Element](https://github.com/40oleg/nona/blob/v0.38.0/docs/gui-elements.md)
 относятся к используемой версии.

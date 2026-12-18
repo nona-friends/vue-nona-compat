@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm'
 import { createTestGui } from './test-gui.mjs'
 
 const { gui, all, close, shortcut } = createTestGui()
-runInNewContext(readFileSync('out/desk.js','utf8'), {
+runInNewContext(readFileSync(process.argv[2] || 'out/desk.js','utf8'), {
   console, process: { getBuiltinModule: () => gui }
 })
 const texts = () => all('text').map(el => el.props.text)
