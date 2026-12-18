@@ -24,8 +24,7 @@ jobs:
         shell: bash
         run: |
           npm test
-          node build.mjs desk
-          bash elf.sh out/desk.js gui
+          bash ci/build-external-desk.sh
       - name: Native input and responsiveness
         shell: bash
         run: |
