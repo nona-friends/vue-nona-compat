@@ -1,5 +1,6 @@
 name: Vue native workspace acceptance
 on:
+  workflow_call:
   push:
     paths: ['ci/accept-desk.*','.github/workflows/desk-acceptance.yml','*.vue','*.js','*.mjs']
   workflow_dispatch:

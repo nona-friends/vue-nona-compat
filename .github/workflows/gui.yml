@@ -1,5 +1,6 @@
 name: GTK on Nona v0.38.0
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     paths: ['*.js','*.mjs','*.vue','*.sh','package*.json','.github/workflows/gui.yml']
