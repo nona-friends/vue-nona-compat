@@ -26,11 +26,16 @@ export function createTestGui() {
     constructor(opts) { window = this; this.opts = opts }
     setRoot(el) { this.root = el; return this }
     open() {}
+    addShortcut(key, modifiers, callback) {
+      this.shortcut = callback
+      return () => { this.shortcut = null }
+    }
     dispose() { this.dead = true }
   }
   const gui = { Window, Element }
   return {
     gui,
+    shortcut: () => window.shortcut(),
     all: type => window.root.all(type),
     subscriptions: () => subscriptions,
     close() {

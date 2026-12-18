@@ -1,11 +1,12 @@
 import { ref, computed, watch } from 'vue'
 
 export function useTickets() {
-  const items = ref(Array.from({ length: 250 }, (_, i) => ({
+  const size = process.env?.NONA_DESK_RECORDS === '1000' ? 1000 : 250
+  const items = ref(Array.from({ length: size }, (_, i) => ({
     id: i + 1, title: (i % 2 ? 'Печать ' : 'Доступ ') + (i + 1),
     closed: i % 2 === 1, urgent: i % 3 === 0
   })))
-  let nextId = 251
+  let nextId = size + 1
   const query = ref('')
   const onlyOpen = ref(false)
   const reverse = ref(false)

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { createTestGui } from './test-gui.mjs'
 
-const { gui, all, close } = createTestGui()
+const { gui, all, close, shortcut } = createTestGui()
 runInNewContext(readFileSync('out/desk.js','utf8'), {
   console, process: { getBuiltinModule: () => gui }
 })
@@ -28,6 +28,11 @@ const released = n => Object.keys(n.events).length === 0
 const see = expected => assert.ok(texts().includes(expected), expected + ' missing in ' + texts())
 const records = () => texts().filter(s => /^#\d+ · /.test(s))
 see('Заявок: 250 · 1/50')
+shortcut()
+await settle()
+assert.deepEqual(records().map(r => r.split(' ')[0]), ['#250','#249','#248','#247','#246'])
+shortcut()
+await settle()
 assert.equal(new Set(records()).size, 5)
 await click('Далее')
 see('Заявок: 250 · 2/50')

@@ -5,6 +5,7 @@ import TicketEditor from './TicketEditor.vue'
 import { useTickets } from './tickets.js'
 const { query, onlyOpen, reverse, page, pages, rows, matches, draft, history, error, edit, updateDraft, save, undo } = useTickets()
 provide('validation', error)
+defineExpose({ toggleSort: () => { reverse.value = !reverse.value } })
 watch(matches, items => console.log('matched', items.length), { flush: 'post' })
 onUnmounted(() => console.log('closed'))
 </script>
