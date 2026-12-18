@@ -28,13 +28,13 @@ expect() {
   exit 1
 }
 click_button() {
-  python3 - "$pid" "$1" <<'PY'
+  python3 - "$pid" "$id" "$1" <<'PY'
 import subprocess
 import sys
 import time
 import pyatspi
 
-pid, name = int(sys.argv[1]), sys.argv[2]
+pid, window_id, name = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 desktop = pyatspi.Registry.getDesktop(0)
 deadline = time.monotonic() + 10
 
@@ -53,15 +53,15 @@ while time.monotonic() < deadline:
                 if node.name != name or node.getRole() != pyatspi.ROLE_PUSH_BUTTON:
                     continue
                 state = node.getState()
-                if not all(state.contains(s) for s in (pyatspi.STATE_SHOWING, pyatspi.STATE_ENABLED, pyatspi.STATE_SENSITIVE)):
+                if not all(state.contains(s) for s in (pyatspi.STATE_SHOWING, pyatspi.STATE_SENSITIVE)):
                     continue
-                bounds = node.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+                bounds = node.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
                 if bounds.width > 0 and bounds.height > 0:
                     matches.append(bounds)
         if len(matches) == 1:
             b = matches[0]
             print(f"live button {name}: {b}", flush=True)
-            subprocess.run(["xdotool", "mousemove", str(b.x + b.width // 2),
+            subprocess.run(["xdotool", "mousemove", "--window", window_id, str(b.x + b.width // 2),
                             str(b.y + b.height // 2), "click", "1"], check=True)
             sys.exit(0)
     except (LookupError, RuntimeError):
