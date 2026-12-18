@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { runInNewContext } from 'node:vm'
 import { createTestGui } from './test-gui.mjs'
 
 const root = process.cwd()
+await mkdir(resolve(root, 'out'), {recursive:true})
 const directory = await mkdtemp(resolve(root, 'out/consumer-'))
 const npm = process.env.npm_execpath
 if (!npm) throw Error('Run with npm run test:consumer')
