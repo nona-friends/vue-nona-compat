@@ -1,0 +1,40 @@
+name: Vue native workspace acceptance
+on:
+  push:
+    paths: ['ci/accept-desk.*','.github/workflows/desk-acceptance.yml','*.vue','*.js','*.mjs']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        records: [250, 1000]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+      - run: npm ci
+      - name: Build and validate pinned framework
+        shell: bash
+        run: |
+          npm test
+          node build.mjs desk
+          bash elf.sh out/desk.js gui
+      - name: Native input and responsiveness
+        shell: bash
+        run: |
+          mkdir -p out/receipts
+          sha256sum out/native > out/receipts/SHA256SUMS
+          docker run --rm -e NONA_DESK_RECORDS=${{ matrix.records }} -v "$PWD/out/native:/native:ro" -v "$PWD/ci:/ci:ro" -v "$PWD/out/receipts:/receipts" ubuntu:24.04 bash /ci/accept-desk.sh 2>&1 | tee out/receipts/desktop.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vue-desk-${{ matrix.records }}-evidence
+          path: |
+            out/native
+            out/receipts/

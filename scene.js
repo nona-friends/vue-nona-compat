@@ -16,6 +16,7 @@ export function application(gui, component, options) {
   let pending = null
   let closed = false
   let mounted = false
+  const shortcuts = []
   function sync(n, seen) {
     const children = []
     for (const child of n.children) {
@@ -88,6 +89,8 @@ export function application(gui, component, options) {
     if (closed) return
     closed = true
     app.unmount()
+    for (const off of shortcuts) off()
+    shortcuts.length = 0
     for (const n of live) if (n.off) n.off()
     live.clear()
     win.dispose()
@@ -97,11 +100,16 @@ export function application(gui, component, options) {
   } })
   return {
     mount() {
-      app.mount(root)
+      const instance = app.mount(root)
       commit()
       win.setRoot(root.widget).open()
       mounted = true
       reportScene()
+      return instance
+    },
+    addShortcut(keyval, modifiers, callback) {
+      const off = win.addShortcut(keyval, modifiers, callback)
+      shortcuts.push(off)
     },
     unmount,
     applied() { return nextTick().then(() => pending) }
