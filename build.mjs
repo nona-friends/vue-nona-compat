@@ -1,22 +1,34 @@
 import { sfc } from './sfc.mjs'
 import { build } from 'esbuild'
+import { fileURLToPath } from 'node:url'
+import { resolve } from 'node:path'
 
-const target = process.argv[2] || 'probe'
-if (!['probe', 'renderer', 'state', 'counter', 'demo', 'composition', 'desk'].includes(target)) throw Error(target)
-const result = await build({
-  plugins: [sfc], entryPoints: [target + '.js'], outfile: 'out/' + target + '.js',
-  platform: 'neutral', format: 'iife', bundle: true,
-  alias: { vue: '@vue/runtime-core', 'vue-nona-compat': './index.js' }, mainFields: ['module'], metafile: true,
-  define: {
-    'process.env.NODE_ENV': '"production"',
-    __VUE_OPTIONS_API__: 'false',
-    __VUE_PROD_DEVTOOLS__: 'false',
-    __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false'
+export async function buildApplication(entry, outfile) {
+  const result = await build({
+    plugins: [sfc], entryPoints: [resolve(entry)], outfile: resolve(outfile),
+    platform: 'neutral', format: 'iife', bundle: true,
+    alias: {
+      vue: fileURLToPath(new URL('dist/runtime-core.esm-bundler.js', import.meta.resolve('@vue/runtime-core/package.json'))),
+      'vue-nona-compat': fileURLToPath(new URL('./index.js', import.meta.url))
+    }, mainFields: ['module'], metafile: true,
+    define: {
+      'process.env.NODE_ENV': '"production"',
+      __VUE_OPTIONS_API__: 'false',
+      __VUE_PROD_DEVTOOLS__: 'false',
+      __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false'
+    }
+  })
+  const inputs = Object.keys(result.metafile.inputs)
+  console.log(inputs)
+  for (const name of ['runtime-core', 'reactivity', 'runtime-dom']) {
+    if (inputs.filter(p => p.includes('@vue/' + name + '/')).length !==
+        (name === 'runtime-dom' ? 0 : 1)) throw Error(name)
   }
-})
-const inputs = Object.keys(result.metafile.inputs)
-console.log(inputs)
-for (const name of ['runtime-core', 'reactivity', 'runtime-dom']) {
-  if (inputs.filter(p => p.includes('@vue/' + name + '/')).length !==
-      (name === 'runtime-dom' ? 0 : 1)) throw Error(name)
+  return inputs
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const target = process.argv[2] || 'probe'
+  if (!['probe', 'renderer', 'state', 'counter', 'demo', 'composition', 'desk'].includes(target)) throw Error(target)
+  await buildApplication(target + '.js', 'out/' + target + '.js')
 }
