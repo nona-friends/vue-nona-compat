@@ -7,17 +7,18 @@
     "build": "node build.mjs",
     "test": "npm run build && node out/probe.js && node build.mjs demo && node test.mjs && node build.mjs desk && node desk.test.mjs",
     "desk": "node build.mjs desk && bash elf.sh out/desk.js gui",
+    "test:consumer": "node consumer.test.mjs",
     "elf": "bash elf.sh",
     "demo": "node build.mjs demo && bash elf.sh out/demo.js gui",
     "counter": "node build.mjs counter && bash elf.sh out/counter.js gui"
   },
   "dependencies": {
-    "@vue/runtime-core": "3.5.22"
-  },
-  "devDependencies": {
+    "@vue/runtime-core": "3.5.22",
     "@vue/compiler-dom": "3.5.22",
     "@vue/compiler-sfc": "3.5.22",
     "esbuild": "0.25.10"
   },
-  "exports": "./index.js"
+  "exports": { ".": "./index.js", "./build": "./build.mjs" },
+  "bin": { "vue-nona-build": "./cli.mjs" },
+  "files": ["index.js", "scene.js", "tree.js", "components.js", "build.mjs", "sfc.mjs", "cli.mjs", "elf.sh", "README.md", "SPEC.md"]
 }
