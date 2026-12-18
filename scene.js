@@ -10,6 +10,7 @@ function attributes(n) {
 }
 
 export function application(gui, component, options) {
+  const { onScene, ...windowOptions } = options || {}
   const root = node('column')
   let live = new Set()
   let pending = null
@@ -35,6 +36,11 @@ export function application(gui, component, options) {
         n.prev.text = event.text
         const update = n.props['onUpdate:modelValue']
         if (update) update(event.text)
+        // A rejected edit leaves the parent ref unchanged, so Vue may
+        // issue no patch. Reconcile against the final value for this turn.
+        if ('modelValue' in n.props && !closed && !pending) {
+          pending = Promise.resolve().then(() => nextTick()).then(commit)
+        }
       })
     } else {
       const patch = {}
@@ -59,6 +65,16 @@ export function application(gui, component, options) {
       n.widget.dispose()
     }
     live = seen
+    if (mounted) reportScene()
+  }
+  function reportScene() {
+    if (!onScene) return
+    onScene([...live].filter(n => n.type === 'button' || n.type === 'entry').map(n => {
+      let native = null
+      try { native = win.inspectControl(n.widget) } catch (_) {}
+      return { type: n.type, text: n.widget.properties?.text || n.prev.text,
+        bounds: n.widget.bounds, native }
+    }))
   }
   const ops = { ...host }
   for (const key of ['setText','setElementText','insert','remove','patchProp']) {
@@ -76,7 +92,7 @@ export function application(gui, component, options) {
     live.clear()
     win.dispose()
   }
-  const win = new gui.Window({ ...options, onEvent(event) {
+  const win = new gui.Window({ ...windowOptions, onEvent(event) {
     if (event.type === 'close') unmount()
   } })
   return {
@@ -85,6 +101,7 @@ export function application(gui, component, options) {
       commit()
       win.setRoot(root.widget).open()
       mounted = true
+      reportScene()
     },
     unmount,
     applied() { return nextTick().then(() => pending) }

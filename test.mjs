@@ -93,15 +93,20 @@ await search('')
 assert.equal(all('row').length, 2)
 all('button')[1].events.activate()
 await settle()
-assert.equal(logs.at(-1), 'rows 2-,1+')
+assert.equal(logs.filter(line => line.startsWith('rows ')).at(-1), 'rows 2-,1+')
 window.opts.onEvent({ type: 'close' })
 assert.equal(logs.at(-1), 'closed')
 assert.equal(subscriptions, 0)
 
 const model = ref('A')
+const listening = ref(true)
 let calls = 0
 const app = application(gui, { setup: () => () => h('entry', {
-  modelValue: model.value, 'onUpdate:modelValue': () => calls++
+  modelValue: model.value, 'onUpdate:modelValue': listening.value ? value => {
+    calls++
+    if (value.startsWith('!')) return
+    model.value = value.trim()
+  } : null
 }) }, {})
 app.mount()
 await app.applied()
@@ -110,6 +115,39 @@ await nextTick()
 await app.applied()
 assert.equal(all('entry')[0].props.text, 'B')
 assert.equal(calls, 0)
+const field = all('entry')[0]
+function edit(text) {
+  field.props.text = text
+  field.events.input({ text })
+}
+edit('!rejected')
+await app.applied()
+assert.equal(field.props.text, 'B', 'rejected edit must restore the model')
+assert.equal(calls, 1)
+const updates = []
+const update = field.update.bind(field)
+field.update = patch => { updates.push(patch); update(patch) }
+edit('!temporary')
+edit('LATEST')
+await app.applied()
+assert.equal(field.props.text, 'LATEST')
+assert.equal(updates.length, 0, 'accepted edits must not rewrite the widget')
+assert.equal(all('entry')[0], field)
+assert.equal(calls, 3)
+edit(' LATEST ')
+await app.applied()
+assert.equal(field.props.text, 'LATEST')
+assert.equal(updates.length, 1)
+listening.value = false
+await app.applied()
+edit('ignored')
+await app.applied()
+assert.equal(calls, 4)
+assert.equal(field.props.text, 'LATEST')
+edit('closing')
+const closing = app.applied()
 app.unmount()
+await closing
+assert.equal(field.props.text, 'closing')
 assert.equal(subscriptions, 0)
 console.log('PASS tree, SFC, demo, 100 cycles, model, close')
