@@ -5,11 +5,25 @@ permissions:
 jobs:
   consumer:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22.22.3
       - run: npm ci
-      - run: npm run test:consumer
+      - run: npm run test:consumer -- --elf
+      - name: Run the installed consumer ELF in clean Ubuntu
+        shell: bash
+        run: |
+          mkdir -p out/consumer-receipts
+          chmod +x out/consumer-native
+          sha256sum out/consumer-native > out/consumer-receipts/SHA256SUMS
+          docker run --rm -v "$PWD/out/consumer-native:/native:ro" -v "$PWD/ci:/ci:ro" -v "$PWD/out/consumer-receipts:/receipts" ubuntu:24.04 bash /ci/consumer-desktop.sh 2>&1 | tee out/consumer-receipts/desktop.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vue-external-consumer-native
+          path: |
+            out/consumer-native
+            out/consumer-receipts/

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile, copyFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { runInNewContext } from 'node:vm'
@@ -26,15 +26,17 @@ await writeFile(resolve(directory, 'package.json'), JSON.stringify({
 run(process.execPath, [npm, 'install', '--ignore-scripts', '--no-audit', '--no-fund'], directory)
 run(process.execPath, [npm, 'ci', '--offline', '--ignore-scripts', '--no-audit', '--no-fund'], directory)
 const component = title => `<script setup>
-import { ref } from 'vue'
+import { ref, onUnmounted } from 'vue'
 import { NColumn, NText, NButton } from 'vue-nona-compat'
 const count = ref(0)
+onUnmounted(() => console.log('closed'))
 </script>
 <template><NColumn><NText>${title} {{ count }}</NText>
 <NButton @click="count++">Добавить</NButton></NColumn></template>`
 await writeFile(resolve(directory, 'entry.js'), `import { createApp } from 'vue-nona-compat'
 import App from './App.vue'
 createApp(App, {title:'Consumer', width:400, height:200}).mount()
+console.log('ready')
 `)
 const cli = ['node_modules/vue-nona-compat/cli.mjs', 'entry.js', 'bundle.js']
 for (const title of ['Первый', 'Второй']) {
@@ -53,4 +55,9 @@ for (const title of ['Первый', 'Второй']) {
 await writeFile(resolve(directory, 'App.vue'), component('Invalid').replace('<NColumn>', '<div>'))
 const invalid = run(process.execPath, cli, directory, 1)
 assert.match(invalid, /App\.vue/)
+if (process.argv.includes('--elf')) {
+  await writeFile(resolve(directory, 'App.vue'), component('Второй'))
+  console.log(run(process.execPath, [...cli.slice(0,2), 'native', '--elf'], directory))
+  await copyFile(resolve(directory,'native'), resolve(root,'out/consumer-native'))
+}
 console.log('PASS installed tarball, offline reinstall, external SFC rebuild and validation', directory)

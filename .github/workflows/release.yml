@@ -32,12 +32,16 @@ jobs:
         with:
           pattern: vue-desk-*-evidence
           path: verified
+      - uses: actions/download-artifact@v4
+        with:
+          name: vue-external-consumer-native
+          path: verified/consumer
       - name: Prepare release package and test receipts
         run: |
           node ci/assemble-release.test.mjs vue
           mkdir -p release
           npm pack --pack-destination release
-          tar -czf release/native-evidence.tar.gz --exclude=native --exclude=probe -C verified .
+          tar -czf release/native-evidence.tar.gz --exclude=native --exclude=probe --exclude=consumer-native -C verified .
           node ci/assemble-release.mjs vue
           (cd release && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
