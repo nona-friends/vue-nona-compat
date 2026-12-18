@@ -6,6 +6,30 @@
 
 ## Диспетчер заявок
 
+### Подключение из своего проекта
+
+Из checkout этой версии выполните `npm ci`, затем `npm pack`.
+Скопируйте полученный архив `vue-nona-compat-0.0.1.tgz` в новый проект.
+В новом каталоге выполните:
+
+```sh
+npm init -y
+npm install ./vue-nona-compat-0.0.1.tgz
+npx --no-install vue-nona-build entry.js bundle.js
+# Ubuntu 24.04 x64 with GTK installed:
+npx --no-install vue-nona-build entry.js app --elf
+./app
+```
+
+В `entry.js` импортируйте `createApp` из `vue-nona-compat`, а SFC —
+из своего файла. Импорты реактивности из `vue` разрешаются сборщиком
+в закреплённый runtime-core. Сохраните созданный package-lock.json;
+последующая установка возможна через `npm ci --offline` после заполнения
+кэша. ELF-сборка проверяет SHA-256 SDK Nona v0.38.0.
+
+Команда `npm run test:consumer` тестирует установку локального архива
+в отдельный проект, офлайн-переустановку по lock-файлу и пересборку SFC.
+
 В корне проекта выполните `npm ci`, затем `npm test` для проверки
 скомпилированного приложения с тестовыми Window и Element. Для запуска
 в графическом сеансе Ubuntu с зависимостями из следующего раздела
