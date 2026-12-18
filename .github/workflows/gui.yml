@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [counter, demo, desk]
+        target: [counter, demo, composition, desk]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,8 +23,13 @@ jobs:
       - run: npm ci && npm test && node build.mjs ${{ matrix.target }}
       - run: bash elf.sh out/${{ matrix.target }}.js gui
       - run: |
-          docker run --rm -v "$PWD/out/native:/native:ro" -v "$PWD/desktop.sh:/desktop.sh:ro" ubuntu:24.04 bash /desktop.sh ${{ matrix.target }}
+          mkdir -p out/receipts
+          docker run --rm -v "$PWD/out/native:/native:ro" -v "$PWD/desktop.sh:/desktop.sh:ro" -v "$PWD/out/receipts:/receipts" ubuntu:24.04 bash /desktop.sh ${{ matrix.target }} 2>&1 | tee out/receipts/desktop.log
+        shell: bash
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: ${{ matrix.target }}-linux-x64
-          path: out/native
+          path: |
+            out/native
+            out/receipts/
