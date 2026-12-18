@@ -3,6 +3,7 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
+    branches: ['**']
     paths: ['*.js','*.mjs','*.vue','*.sh','package*.json','.github/workflows/gui.yml']
 permissions:
   contents: read

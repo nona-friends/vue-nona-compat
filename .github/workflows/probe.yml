@@ -3,6 +3,7 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
+    branches: ['**']
     paths: ['probe.js','state.js','renderer.js','.github/workflows/probe.yml']
 permissions:
   contents: read
