@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [counter, demo]
+        target: [counter, demo, composition]
     steps:
       - uses: actions/checkout@v4
         with:

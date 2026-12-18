@@ -83,6 +83,16 @@ timeout 10 bash -c 'until [ "$(xdotool getactivewindow)" = "$1" ]; do sleep .05;
 if [ "$1" = counter ]; then
   xdotool mousemove --window "$id" 85 36
   for n in {1..10}; do xdotool click 1; expect "count $n"; done
+elif [ "$1" = composition ]; then
+  click_button 'A action'
+  expect 'composition count 1'
+  click_button 'Reverse'
+  click_button 'A action'
+  expect 'composition count 11'
+  click_button 'Toggle editor'
+  expect 'editor closed'
+  click_button 'Toggle editor'
+  expect 'editor open'
 else
   xdotool mousemove --window "$id" 80 80 click 1
   paste() {
