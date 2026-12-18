@@ -2,7 +2,7 @@ import { sfc } from './sfc.mjs'
 import { build } from 'esbuild'
 
 const target = process.argv[2] || 'probe'
-if (!['probe', 'renderer', 'state', 'counter', 'demo', 'composition'].includes(target)) throw Error(target)
+if (!['probe', 'renderer', 'state', 'counter', 'demo', 'composition', 'desk'].includes(target)) throw Error(target)
 const result = await build({
   plugins: [sfc], entryPoints: [target + '.js'], outfile: 'out/' + target + '.js',
   platform: 'neutral', format: 'iife', bundle: true,

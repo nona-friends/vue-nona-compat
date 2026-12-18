@@ -83,6 +83,15 @@ timeout 10 bash -c 'until [ "$(xdotool getactivewindow)" = "$1" ]; do sleep .05;
 if [ "$1" = counter ]; then
   xdotool mousemove --window "$id" 85 36
   for n in {1..10}; do xdotool click 1; expect "count $n"; done
+elif [ "$1" = desk ]; then
+  xdotool mousemove --window "$id" 100 74 click 1
+  printf '%s' 'Печать 250' | xclip -selection clipboard
+  xdotool key ctrl+v
+  expect 'matched 1'
+  xdotool key ctrl+a BackSpace
+  expect 'matched 250'
+  xdotool mousemove --window "$id" 85 120 click 1
+  expect 'matched 125'
 elif [ "$1" = composition ]; then
   click_button 'A action'
   expect 'composition count 1'
