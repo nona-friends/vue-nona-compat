@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "npm run build && node out/probe.js && node build.mjs demo && node test.mjs && node build.mjs desk && node desk.test.mjs",
+    "test": "npm run build && node out/probe.js && node build.mjs demo && node test.mjs && node build.mjs composition && node composition.test.mjs && node build.mjs desk && node desk.test.mjs",
     "desk": "node build.mjs desk && bash elf.sh out/desk.js gui",
     "test:consumer": "node consumer.test.mjs",
     "elf": "bash elf.sh",

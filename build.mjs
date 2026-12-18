@@ -29,6 +29,6 @@ export async function buildApplication(entry, outfile) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const target = process.argv[2] || 'probe'
-  if (!['probe', 'renderer', 'state', 'counter', 'demo', 'desk'].includes(target)) throw Error(target)
+  if (!['probe', 'renderer', 'state', 'counter', 'demo', 'composition', 'desk'].includes(target)) throw Error(target)
   await buildApplication(target + '.js', 'out/' + target + '.js')
 }
