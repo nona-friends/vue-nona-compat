@@ -3,7 +3,7 @@ set -eu
 if [ -z "${DISPLAY:-}" ]; then
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
-  apt-get install -y -qq --no-install-recommends xvfb xauth openbox libgtk-4-1 fonts-dejavu-core xdotool xclip dbus-x11 python3-pyatspi at-spi2-core > /tmp/packages
+  apt-get install -y -qq --no-install-recommends xvfb xauth openbox libgtk-4-1 fonts-dejavu-core xdotool xclip dbus-x11 python3-pyatspi at-spi2-core scrot > /tmp/packages
   for exe in node nodejs chromium google-chrome firefox electron; do
     if command -v "$exe"; then exit 1; fi
   done
@@ -17,7 +17,7 @@ openbox &
 timeout 10 bash -c 'until xdotool get_desktop >/dev/null 2>&1; do sleep .05; done'
 /native > >(tee /tmp/events) &
 pid=$!
-trap 'cat /tmp/events' EXIT
+trap 'status=$?; if [ "$status" != 0 ]; then scrot -o /receipts/failure.png || true; fi; cat /tmp/events' EXIT
 expect() {
   for i in {1..200}; do
     if grep -Fxq "$1" /tmp/events; then return; fi
@@ -67,6 +67,11 @@ while time.monotonic() < deadline:
     except (LookupError, RuntimeError):
         pass
     time.sleep(.05)
+for app in desktop:
+    print("accessible app", app.name, app.get_process_id(), flush=True)
+    if app.get_process_id() == pid:
+        for node in controls(app):
+            print("accessible node", node.name, node.getRoleName(), node.getState().getStates(), flush=True)
 raise SystemExit(f"Missing unique live button {name}")
 PY
 }
