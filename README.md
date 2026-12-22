@@ -4,6 +4,116 @@
 и Vue 3.5.22. [Контракт](SPEC.md) описывает конечную цель.
 [Результаты и ограничения](REPORT.md).
 
+## Экспериментальная поддержка Options API
+
+При программной сборке можно включить обычный JavaScript-блок
+`<script>export default { ... }</script>` с шаблоном, именованные слоты,
+локальную регистрацию компонентов и шаблоны без скрипта.
+
+```js
+import { buildApplication } from 'vue-nona-compat/build'
+await buildApplication('entry.js', 'out/app.js', {
+  options: {},
+  alias: { '~': absoluteSourceDirectory },
+  plugins: []
+})
+```
+
+Опция `options` включает Options API в единственном Vue Runtime и выбирает
+компилятор обычных SFC для всей сборки. При её отсутствии сохраняется
+исходная проверка script setup. В одном профиле эти два формата пока
+не смешиваются. Обработчики esbuild и алиасы задаёт разработчик.
+Встроенный профиль не реализует браузерные теги, DOM или CSS.
+Если подключить свои `elements`, `transforms`, `directives`,
+`directiveTransforms`, `modifiers` и `styles`, их поведение и проверку
+должен обеспечивать адаптер приложения. Применяйте только доверенные
+скрипты и шаблоны.
+
+`createTreeApp(component, {configure, commit, dispose})` из
+`vue-nona-compat/tree-app` передаёт в configure экземпляр приложения Vue
+до монтирования, в commit — корень логического дерева после обновлений.
+Метод `applied()` ждёт публикации дерева. За подтверждение отрисовки
+в окне отвечает его адаптер. Вызов `unmount()` освобождает компоненты.
+Для проверки выполните `node options.test.mjs`.
+
+### Адаптация существующего интерфейса
+
+Модуль `vue-nona-compat/adapter` связывает компоненты, которые рассчитаны
+на другую библиотеку виджетов, с нативной сценой. Пример точки входа
+для профиля Options API с парой именованных слотов и кнопкой
+
+```js
+import { h } from 'vue'
+import { createApp } from 'vue-nona-compat'
+import { hostComponent, projectComponent, visibleNodes, readText } from 'vue-nona-compat/adapter'
+import Page from './Page.vue'
+
+const view = projectComponent(Page, {
+  configure(app) {
+    app.component('Action', hostComponent('action', ['title', 'hint']))
+  },
+  render(root) {
+    const actions = visibleNodes(root).filter(n => n.type === 'action')
+    return h('column', {}, actions.map(n =>
+      h('button', { key: n.props.id, onClick: n.props.onClick }, readText(n))))
+  }
+})
+createApp(view, { width: 640, height: 480 }).mount()
+```
+
+`hostComponent` сохраняет атрибуты, обработчики и слоты без параметров.
+Именованные слоты идут в указанном порядке перед default. `visibleNodes`
+пропускает комментарии и поддеревья с ложным `shown`. `readText` объединяет
+текст видимых узлов. `projectComponent` монтирует отдельное логическое
+дерево в том же экземпляре runtime и размонтирует его с окном. Функция
+`onCommit(instance, root)` сообщает об изменении логического дерева.
+Для измерений нативной сцены используйте `onScene` в параметрах окна.
+
+Настройте сборку в отдельном файле
+
+```js
+import { buildApplication } from 'vue-nona-compat/build'
+import { nativeProfile } from 'vue-nona-compat/options'
+import { queryDocuments } from 'vue-nona-compat/documents'
+
+await buildApplication('entry.js', 'out/app.js', {
+  options: nativeProfile({
+    elements: ['section', 'span'],
+    attributes: { note: 'plainNote' },
+    ignore: ['tooltip'],
+    nativeEvents: true
+  }),
+  plugins: [queryDocuments()]
+})
+```
+
+`nativeProfile` преобразует `v-show` в `shown`, а перечисленные в
+`attributes` директивы в свойства. Ответственность за их отображение
+лежит на функции render. Параметр `nativeEvents` разрешает удалять
+`.stop` и `.prevent` только для сред без всплытия и браузерных действий
+по умолчанию. В `ignore` перечисляйте только ненужные директивы.
+Стили требуют собственного обработчика. HTML нигде не интерпретируется.
+
+Необязательный плагин `queryDocuments()` собирает доверенные файлы
+`.graphql` с именованной операцией или фрагментом и строками
+`#import "./fragment.graphql"` в объекты `{ name, source }`.
+Ожидаются один документ на файл и ациклические импорты без повторов.
+Валидация схемы, выполнение запросов и кэш остаются за приложением.
+
+Для асинхронных данных вызовите в created
+`this.release = bindQueries(this, client, this.$options.apollo)`
+и в beforeUnmount вызовите `this.release()`. Функция экспортируется из
+`vue-nona-compat/adapter`. Предоставьте свой клиент на экземпляр компонента
+с методом `query({query, variables})`, возвращающим Promise с `{data}`.
+В конфигурации по имени поля доступны query, variables, skip, update,
+manual, result, error и watchLoading. Реактивные параметры перезапускают
+запрос, запоздалые результаты отбрасываются. В `client.queries[key]`
+доступны loading и refetch. Отмена сетевого транспорта, политики fetch
+и полная совместимость с Apollo не реализованы.
+
+Проверки запускаются командами `node adapter.test.mjs`,
+`node documents.test.mjs` и `node options.test.mjs`.
+
 ## Диспетчер заявок
 
 ### Подключение из своего проекта

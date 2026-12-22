@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict'
+import { h, nextTick, ref } from '@vue/runtime-core'
+import { createTestGui } from './test-gui.mjs'
+import { application } from './scene.js'
+import { compileOptions, nativeProfile } from './options.mjs'
+import { projectComponent, hostComponent, visibleNodes, readText, bindQueries } from './adapter.js'
+
+const cfg=nativeProfile({elements:['section'], nativeEvents:true, attributes:{note:'plain'}})
+const output=compileOptions('<template><section v-show="ok" @click.stop="go" v-note="msg"/></template>','Sample.vue',cfg)
+assert.match(output,/shown:/)
+assert.match(output,/plain:/)
+assert.doesNotMatch(output,/withModifiers|vShow/)
+assert.throws(()=>compileOptions('<template><section v-html="s"/></template>','Unsafe.vue',cfg), /Unsafe.vue/)
+assert.throws(()=>compileOptions('<template><section @click.once="go"/></template>','Once.vue',cfg), /once/)
+assert.throws(()=>compileOptions('<template><section @click.stop="go"/></template>','Strict.vue',nativeProfile({elements:['section']})), /stop/)
+let disposed=0
+const test=createTestGui()
+assert.throws(()=>new test.gui.Element('text',{textAlign:'right'},[]),/textAlign/)
+const aligned=new test.gui.Element('text',{textAlign:'center'},[])
+assert.throws(()=>aligned.update({textAlign:'left'}),/textAlign/)
+aligned.update({textAlign:'end'})
+const Cell=hostComponent('cell',['title'])
+const app=application(test.gui,projectComponent({
+  data(){return {v:2}}, unmounted(){disposed++},
+  render(){return h(Cell,{onAdd:()=>this.v++},{title:()=>String(this.v),default:()=>[h('p',{shown:false},'hidden')]})}
+},{render(root){
+ const cell=visibleNodes(root).find(n=>n.type==='cell')
+ return h('button',{onClick:cell.props.onAdd},readText(cell))
+}}))
+app.mount()
+assert.equal(test.all('button')[0].props.text,'2')
+test.all('button')[0].events.activate()
+for(let i=0;i<4;i++)await nextTick()
+await app.applied()
+assert.equal(test.all('button')[0].props.text,'3')
+app.unmount()
+assert.equal(disposed,1)
+const params=ref(0),calls=[],loading=[]
+let instance,stop
+const api={query(opts){return new Promise(resolve=>calls.push({opts,resolve}))}}
+const other=createTestGui()
+const query=application(other.gui,{
+ data:()=>({value:0}),created(){instance=this;stop=bindQueries(this,api,{value:{skip(){return !params.value},query:()=> 'items',variables:()=>({id:params.value}),update:data=>data.row,watchLoading(v){loading.push(v)}}})},
+ render(){return h('text',null,String(this.value))}
+})
+query.mount()
+assert.equal(calls.length,0)
+params.value=1; await nextTick()
+params.value=2; await nextTick()
+assert.equal(calls.length,2)
+calls[1].resolve({data:{row:2}});await nextTick()
+calls[0].resolve({data:{row:1}});await nextTick()
+assert.equal(instance.value,2)
+assert.deepEqual(loading,[true,false])
+params.value=3;await nextTick()
+params.value=0;await nextTick()
+calls[2].resolve({data:{row:3}});await nextTick()
+assert.equal(instance.value,2)
+params.value=4;await nextTick()
+const handle=api.queries.value
+stop();stop();calls[3].resolve({data:{row:4}});await nextTick()
+assert.equal(handle.loading,false)
+assert.equal(api.queries.value,undefined)
+assert.deepEqual(loading,[true,false,true,false,true,false])
+assert.equal(instance.value,2)
+let count=0,lastResult,lastError
+const transport={
+  async query({query,variables}) {
+    assert.equal(query,'counts')
+    assert.deepEqual(variables,{limit:5})
+    if (++count===2) throw Error('unavailable')
+    return {data:{value:count}}
+  }
+}
+const release=bindQueries(instance,transport,{value:{
+  query:'counts',variables:{limit:5},manual:true,
+  result({data}) { lastResult=data.value },
+  error(error) { lastError=error.message }
+}})
+await nextTick()
+assert.equal(lastResult,1)
+const manual=transport.queries.value
+await manual.refetch()
+assert.equal(lastError,'unavailable')
+assert.equal(manual.loading,false)
+await manual.refetch()
+assert.equal(lastResult,3)
+assert.equal(instance.value,2)
+release()
+await manual.refetch()
+assert.equal(count,3)
+query.unmount()
+console.log('PASS projected slots, visibility, events, query skip, stale result and disposal')
