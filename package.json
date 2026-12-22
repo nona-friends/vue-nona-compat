@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node options.test.mjs && npm run build && node out/probe.js && node build.mjs demo && node test.mjs && node build.mjs composition && node composition.test.mjs && node build.mjs desk && node desk.test.mjs",
+    "test": "node documents.test.mjs && node adapter.test.mjs && node options.test.mjs && npm run build && node out/probe.js && node build.mjs demo && node test.mjs && node build.mjs composition && node composition.test.mjs && node build.mjs desk && node desk.test.mjs",
     "desk": "node build.mjs desk && bash elf.sh out/desk.js gui",
     "test:consumer": "node consumer.test.mjs",
     "elf": "bash elf.sh",
@@ -18,7 +18,7 @@
     "@vue/compiler-sfc": "3.5.22",
     "esbuild": "0.25.10"
   },
-  "exports": { ".": "./index.js", "./build": "./build.mjs", "./options": "./options.mjs", "./tree-app": "./tree-app.js" },
+  "exports": { ".": "./index.js", "./build": "./build.mjs", "./options": "./options.mjs", "./tree-app": "./tree-app.js", "./documents": "./documents.mjs", "./adapter": "./adapter.js" },
   "bin": { "vue-nona-build": "./cli.mjs" },
-  "files": ["index.js", "scene.js", "tree.js", "tree-app.js", "options.mjs", "components.js", "build.mjs", "sfc.mjs", "cli.mjs", "elf.sh", "README.md", "SPEC.md"]
+  "files": ["index.js", "scene.js", "tree.js", "tree-app.js", "adapter.js", "documents.mjs", "options.mjs", "components.js", "build.mjs", "sfc.mjs", "cli.mjs", "elf.sh", "README.md", "SPEC.md"]
 }

@@ -2,6 +2,35 @@ import { parse, compileTemplate, rewriteDefault } from '@vue/compiler-sfc'
 import { parse as parseTemplate } from '@vue/compiler-dom'
 import { readFile } from 'node:fs/promises'
 
+// In a native host there is no browser default action or bubbling.
+// Accept those modifiers only if an adapter explicitly requests that policy.
+export function nativeProfile({elements=[], attributes={}, ignore=[], nativeEvents=false,
+  modifiers=[], styles} = {}) {
+  const bindings = { show:'shown', ...attributes }
+  const directiveTransforms = {}
+  for (const [name, key] of Object.entries(bindings)) {
+    if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(key) || ['innerHTML','outerHTML'].includes(key))
+      throw Error('Unsafe host property '+key)
+    directiveTransforms[name] = d => ({props:[{type:16, loc:d.loc,
+      key:{ type:4, isStatic:true, content:key, constType:3, loc:d.loc },value:d.exp}]})
+  }
+  for (const name of ignore) directiveTransforms[name] = () => ({props:[]})
+  return {
+    elements, styles, directiveTransforms, directives:Object.keys(directiveTransforms),
+    modifiers:[...modifiers,...(nativeEvents ? ['stop','prevent'] : [])],
+    transforms:[node => {
+      if (!nativeEvents || node.type!==1) return
+      node.props=node.props.filter(p=>{
+        if (p.type!==7 || p.name!=='on' || !p.modifiers.length) return true
+        if (p.modifiers.some(m=>!['stop','prevent'].includes(m.content)))
+          throw Error('Unsupported native event '+p.loc.source)
+        p.modifiers=[]
+        return Boolean(p.exp)
+      })
+    }]
+  }
+}
+
 // Opt-in, separate from the strict script-setup entry point. Applications
 // must explicitly lower any browser markup to their own host vocabulary.
 export function compileOptions(source, filename, profile = {}) {

@@ -10,6 +10,7 @@ export async function buildApplication(entry, outfile, { options, plugins = [], 
     platform: 'neutral', format: 'iife', bundle: true,
     alias: {
       ...alias,
+      'vue-nona-compat/adapter': fileURLToPath(new URL('./adapter.js', import.meta.url)),
       'vue-nona-compat/tree-app': fileURLToPath(new URL('./tree-app.js', import.meta.url)),
       vue: fileURLToPath(new URL('dist/runtime-core.esm-bundler.js', import.meta.resolve('@vue/runtime-core/package.json'))),
       'vue-nona-compat': fileURLToPath(new URL('./index.js', import.meta.url))
