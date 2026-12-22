@@ -16,6 +16,7 @@ jobs:
         with:
           node-version: 22.22.3
       - run: npm ci
+      - run: node ci/assemble-release.test.mjs vue
       - run: npm run test:consumer -- --elf
       - name: Run the installed consumer ELF in clean Ubuntu
         shell: bash
@@ -24,6 +25,14 @@ jobs:
           chmod +x out/consumer-native
           sha256sum out/consumer-native > out/consumer-receipts/SHA256SUMS
           docker run --rm -v "$PWD/out/consumer-native:/native:ro" -v "$PWD/ci:/ci:ro" -v "$PWD/out/consumer-receipts:/receipts" ubuntu:24.04 bash /ci/consumer-desktop.sh 2>&1 | tee out/consumer-receipts/desktop.log
+      - name: Verify the installed Options API adapter with a real GTK click
+        shell: bash
+        run: |
+          bash elf.sh out/adapter-bundle.js gui
+          mv out/native out/adapter-native
+          mkdir -p out/adapter-receipts
+          sha256sum out/adapter-native > out/adapter-receipts/SHA256SUMS
+          docker run --rm -e TEST_ADAPTER=1 -v "$PWD/out/adapter-native:/native:ro" -v "$PWD/ci:/ci:ro" -v "$PWD/out/adapter-receipts:/receipts" ubuntu:24.04 bash /ci/consumer-desktop.sh 2>&1 | tee out/adapter-receipts/desktop.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -31,3 +40,6 @@ jobs:
           path: |
             out/consumer-native
             out/consumer-receipts/
+            out/adapter-native
+            out/adapter-receipts/
+            out/vue-nona-compat-*.tgz

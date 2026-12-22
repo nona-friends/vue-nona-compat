@@ -119,12 +119,12 @@ manual, result, error и watchLoading. Реактивные параметры �
 ### Подключение из своего проекта
 
 Из checkout этой версии выполните `npm ci`, затем `npm pack`.
-Скопируйте полученный архив `vue-nona-compat-0.1.0.tgz` в новый проект.
+Скопируйте полученный архив `vue-nona-compat-0.2.0.tgz` в новый проект.
 В новом каталоге выполните:
 
 ```sh
 npm init -y
-npm install ./vue-nona-compat-0.1.0.tgz
+npm install ./vue-nona-compat-0.2.0.tgz
 npx --no-install vue-nona-build entry.js bundle.js
 # Ubuntu 24.04 x64 with GTK installed:
 npx --no-install vue-nona-build entry.js app --elf

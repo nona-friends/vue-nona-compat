@@ -22,6 +22,7 @@ id=$(timeout 10 xdotool search --sync --onlyvisible --pid "$pid" | tail -1)
 xdotool windowactivate "$id"
 timeout 10 bash -c 'until [ "$(xdotool getactivewindow)" = "$1" ]; do sleep .05; done' _ "$id"
 python3 - "$pid" "$id" <<'PY'
+import os
 import pyatspi
 import subprocess
 import sys
@@ -47,16 +48,22 @@ def find(name, role):
         time.sleep(.05)
     raise AssertionError(f"Missing native accessible name {name}")
 
-find("Второй 0", pyatspi.ROLE_LABEL)
-button = find("Добавить", pyatspi.ROLE_PUSH_BUTTON)
+adapter = os.environ.get("TEST_ADAPTER") == "1"
+if not adapter:
+    find("Второй 0", pyatspi.ROLE_LABEL)
+button = find("Read 0" if adapter else "Добавить", pyatspi.ROLE_PUSH_BUTTON)
 assert button.getState().contains(pyatspi.STATE_SENSITIVE)
 b = button.queryComponent().getExtents(pyatspi.WINDOW_COORDS)
 assert b.width > 0 and b.height > 0
 subprocess.run(["xdotool","mousemove","--window",wid,str(b.x+b.width//2),str(b.y+b.height//2),"click","1"],check=True)
-find("Второй 1", pyatspi.ROLE_LABEL)
+if adapter:
+    find("Read 1", pyatspi.ROLE_PUSH_BUTTON)
+else:
+    find("Второй 1", pyatspi.ROLE_LABEL)
 subprocess.run(["scrot","-o","/receipts/accepted.png"],check=True)
 subprocess.run(["xdotool","key","alt+F4"],check=True)
-print("PASS installed consumer native ELF, changed SFC/AOT template and real GTK click")
+print("PASS installed adapter native ELF, named slot and real GTK click" if adapter else
+      "PASS installed consumer native ELF, changed SFC/AOT template and real GTK click")
 PY
 wait "$pid"
 grep -Fx 'closed' /receipts/events.log

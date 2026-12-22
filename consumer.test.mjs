@@ -67,13 +67,15 @@ import { createApp } from 'vue-nona-compat'
 import { hostComponent, projectComponent, visibleNodes, readText } from 'vue-nona-compat/adapter'
 import Page from './Page.vue'
 const shell = projectComponent(Page, {
+  dispose() { console.log('closed') },
   configure(app) { app.component('Action', hostComponent('action', ['title'])) },
   render(root) {
     const action = visibleNodes(root).find(n => n.type === 'action')
     return h('button', {onClick:action.props.onClick}, readText(action))
   }
 })
-createApp(shell, {width:320,height:160}).mount()`)
+createApp(shell, {title:'Adapter',width:320,height:160}).mount()
+console.log('ready')`)
 await writeFile(resolve(directory, 'project-build.mjs'), `import {buildApplication} from 'vue-nona-compat/build'
 import {nativeProfile} from 'vue-nona-compat/options'
 import {queryDocuments} from 'vue-nona-compat/documents'
@@ -96,5 +98,7 @@ if (process.argv.includes('--elf')) {
   await writeFile(resolve(directory, 'App.vue'), component('Второй'))
   console.log(run(process.execPath, [...cli.slice(0,2), 'native', '--elf'], directory))
   await copyFile(resolve(directory,'native'), resolve(root,'out/consumer-native'))
+  await copyFile(resolve(directory,'project-bundle.js'), resolve(root,'out/adapter-bundle.js'))
+  await copyFile(resolve(directory,tarball), resolve(root,'out',tarball))
 }
 console.log('PASS installed tarball, offline reinstall, external SFC rebuild and validation', directory)

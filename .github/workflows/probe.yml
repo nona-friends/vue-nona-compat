@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['**']
-    paths: ['probe.js','state.js','renderer.js','.github/workflows/probe.yml']
+    paths: ['*.js','*.mjs','package*.json','.github/workflows/probe.yml']
 permissions:
   contents: read
 jobs:
