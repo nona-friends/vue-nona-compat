@@ -1,19 +1,23 @@
 import { sfc } from './sfc.mjs'
+import { optionsSfc } from './options.mjs'
 import { build } from 'esbuild'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 
-export async function buildApplication(entry, outfile) {
+export async function buildApplication(entry, outfile, { options, plugins = [], alias = {}, define = {} } = {}) {
   const result = await build({
-    plugins: [sfc], entryPoints: [resolve(entry)], outfile: resolve(outfile),
+    plugins: [...plugins, options ? optionsSfc(options) : sfc], entryPoints: [resolve(entry)], outfile: resolve(outfile),
     platform: 'neutral', format: 'iife', bundle: true,
     alias: {
+      ...alias,
+      'vue-nona-compat/tree-app': fileURLToPath(new URL('./tree-app.js', import.meta.url)),
       vue: fileURLToPath(new URL('dist/runtime-core.esm-bundler.js', import.meta.resolve('@vue/runtime-core/package.json'))),
       'vue-nona-compat': fileURLToPath(new URL('./index.js', import.meta.url))
     }, mainFields: ['module'], metafile: true,
     define: {
+      ...define,
       'process.env.NODE_ENV': '"production"',
-      __VUE_OPTIONS_API__: 'false',
+      __VUE_OPTIONS_API__: options ? 'true' : 'false',
       __VUE_PROD_DEVTOOLS__: 'false',
       __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false'
     }

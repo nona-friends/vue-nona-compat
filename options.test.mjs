@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict'
+import { application } from './scene.js'
+import { createTestGui } from './test-gui.mjs'
+import { compileOptions } from './options.mjs'
+import { createTreeApp } from './tree-app.js'
+import { h, nextTick } from '@vue/runtime-core'
+
+const source = '<script>export default { data(){return {n:3}} }</script><template><n-label :value="n"><template #title>{{n}}</template></n-label></template>'
+const js = compileOptions(source,'App.vue')
+assert.match(js,/resolveComponent\("n-label"\)/)
+assert.match(js,/title:/)
+assert.throws(()=>compileOptions('<template><div/></template>','Unsafe.vue'), /Unsafe.vue.*div/)
+assert.throws(()=>compileOptions('<template><n-label v-html="x"/></template>','Unsafe.vue'), /Unsafe.vue.*html/)
+assert.throws(()=>compileOptions('<template><n-label/></template><style>p{}</style>','Styled.vue'), /Styled.vue/)
+assert.ok(compileOptions('<template><n-label/></template>','Static.vue'))
+const frames=[]
+let closed=0
+const app = createTreeApp({
+  data(){ return {n:1} }, computed:{ doubled(){ return this.n*2 } },
+  unmounted(){closed++},
+  render(){return h('text',null,this.prefix+this.doubled)}
+}, {configure(a){a.config.globalProperties.prefix='x'},commit(root){frames.push(root.children[0].text)}})
+const vm=app.mount()
+vm.n=2
+vm.n=4
+await nextTick()
+await app.applied()
+assert.deepEqual(frames,['x2','x8'])
+app.unmount()
+app.unmount()
+assert.equal(closed,1)
+const controls=createTestGui()
+const desktop=application(controls.gui,{render(){return h('row',{background:'#ffffff',align:'center'},[
+  h('text',{width:80,color:'#556677',fontWeight:600},'Text'),
+  h('button',{width:96,height:34},'Apply')
+])}})
+desktop.mount()
+assert.equal(controls.all('text')[0].props.color,'#556677')
+assert.equal(controls.all('row')[0].props.align,'center')
+assert.equal(controls.all('button')[0].props.width,96)
+controls.close()
+console.log('PASS options SFC, named slot, rejection, commit, dispose')
