@@ -9,7 +9,7 @@ const assets = 'release'
 const evidence = 'verified'
 const packageJson = JSON.parse(await readFile('package.json', 'utf8'))
 const outputName = framework + '-ticket-desk-linux-x64'
-assert.equal(packageJson.version, '0.1.0')
+assert.equal(packageJson.version, '0.2.0')
 await mkdir(assets, {recursive:true})
 const checksum = async file => createHash('sha256').update(await readFile(file)).digest('hex')
 const observations = []
@@ -52,6 +52,16 @@ assert.equal(externalHash, externalRecorded, 'External consumer ELF checksum mis
 assert.ok((await readFile(join(externalReceipts,'desktop.log'),'utf8')).includes('PASS installed consumer native ELF'))
 assert.ok((await readFile(join(externalReceipts,'events.log'),'utf8')).split(/\r?\n/).includes('closed'))
 
+const adapterReceipts = join(external, 'adapter-receipts')
+const adapterHash = await checksum(join(external,'adapter-native'))
+const adapterRecorded = (await readFile(join(adapterReceipts,'SHA256SUMS'),'utf8')).trim().split(/\s+/)[0]
+assert.equal(adapterHash, adapterRecorded, 'Adapter ELF checksum mismatch')
+assert.ok((await readFile(join(adapterReceipts,'desktop.log'),'utf8')).includes('PASS installed adapter native ELF'))
+const adapterEvents = await readFile(join(adapterReceipts,'events.log'),'utf8')
+assert.doesNotMatch(adapterEvents, /Error:|Exception:|VUE ERROR/, 'Adapter runtime error')
+assert.match(adapterEvents, /^ready\r?$/m)
+assert.match(adapterEvents, /^closed\r?$/m)
+
 const versions = {}
 if (framework === 'vue') versions.vue = packageJson.dependencies['@vue/runtime-core']
 else for (const major of [18,19,20,21,22]) {
@@ -71,6 +81,7 @@ assert.match(manifest.ci_run || '', /^\d+$/)
 await writeFile(join(assets,'build-manifest.json'), JSON.stringify(manifest,null,2)+'\n')
 await writeFile(join(assets,'test-report.json'), JSON.stringify({
   ...manifest, result:'pass', desktop: observations,
+  adapter: {result:'pass', sha256:adapterHash, native_evidence:'native-evidence.tar.gz'},
   consumer: {result:'pass', sha256:externalHash, framework_major:framework === 'angular' ? 18 : 3,
     native_evidence:'native-evidence.tar.gz'},
   notes:'Hosted native observations use X11/Xvfb. Timing includes accessibility-query and input dispatch overhead. Full workflow job outcomes are linked by ci_run.'

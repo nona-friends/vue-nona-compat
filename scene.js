@@ -3,10 +3,18 @@ import { host, node } from './tree.js'
 
 function attributes(n) {
   const p = n.props
-  if (n.type === 'entry') return { text: p.modelValue || '', accessibleName: p.placeholder || '', height: 40 }
-  if (n.type === 'button') return { text: n.text, enabled: !p.disabled, height: 40, width: 160 }
-  if (n.type === 'text' || n.type === '#text') return { text: n.text, height: 32, fontSize: 16, width: 'fill' }
-  return { gap: Number(p.gap || 0), padding: Number(p.padding || 0), align: 'stretch' }
+  if (n.type === 'entry') return { text: p.modelValue || '', accessibleName: p.placeholder || '', height: p.height ?? 40, width:p.width ?? 'fill' }
+  if (n.type === 'button') return { text: n.text, enabled: !p.disabled, height: p.height ?? 40, width: p.width ?? 160 }
+  if (n.type === 'text' || n.type === '#text') return {
+    text: n.text, height: p.height ?? 32, fontSize: p.fontSize ?? 16, width: p.width ?? 'fill',
+    color:p.color ?? '#000000', fontWeight:p.fontWeight ?? 400,
+    textAlign:p.textAlign ?? 'start', ellipsis:p.ellipsis ?? 'none'
+  }
+  const attrs = { gap: Number(p.gap || 0), padding: Number(p.padding || 0), align: p.align || 'stretch' }
+  for (const key of ['width','height','background','radius','borderWidth','borderColor','scroll']) {
+    if(p[key]!=null) attrs[key]=p[key]
+  }
+  return attrs
 }
 
 export function application(gui, component, options) {

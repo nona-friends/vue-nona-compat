@@ -55,9 +55,50 @@ for (const title of ['Первый', 'Второй']) {
 await writeFile(resolve(directory, 'App.vue'), component('Invalid').replace('<NColumn>', '<div>'))
 const invalid = run(process.execPath, cli, directory, 1)
 assert.match(invalid, /App\.vue/)
+// Exercise the opt-in adapter from the installed package using public exports.
+await writeFile(resolve(directory, 'query.graphql'), 'query Read { value }')
+await writeFile(resolve(directory, 'Page.vue'), `<script>
+import query from './query.graphql'
+export default { data: () => ({ count: 0, operation: query.name }) }
+</script>
+<template><section><Action @click.stop="count++"><template #title>{{ operation }} {{ count }}</template></Action></section></template>`)
+await writeFile(resolve(directory, 'project.js'), `import { h } from 'vue'
+import { createApp } from 'vue-nona-compat'
+import { hostComponent, projectComponent, visibleNodes, readText } from 'vue-nona-compat/adapter'
+import Page from './Page.vue'
+const shell = projectComponent(Page, {
+  dispose() { console.log('closed') },
+  configure(app) { app.component('Action', hostComponent('action', ['title'])) },
+  render(root) {
+    const action = visibleNodes(root).find(n => n.type === 'action')
+    return h('button', {onClick:action.props.onClick}, readText(action))
+  }
+})
+createApp(shell, {title:'Adapter',width:320,height:160}).mount()
+console.log('ready')`)
+await writeFile(resolve(directory, 'project-build.mjs'), `import {buildApplication} from 'vue-nona-compat/build'
+import {nativeProfile} from 'vue-nona-compat/options'
+import {queryDocuments} from 'vue-nona-compat/documents'
+await buildApplication('project.js', 'project-bundle.js', {
+  options:nativeProfile({elements:['section'],nativeEvents:true}),
+  plugins:[queryDocuments()]
+})`)
+run(process.execPath, ['project-build.mjs'], directory)
+const adapter = createTestGui()
+runInNewContext(await readFile(resolve(directory, 'project-bundle.js'), 'utf8'), {
+  console, process: {getBuiltinModule: () => adapter.gui}
+})
+assert.equal(adapter.all('button')[0].props.text,'Read 0')
+adapter.all('button')[0].events.activate()
+await new Promise(resolve => setImmediate(resolve))
+assert.equal(adapter.all('button')[0].props.text,'Read 1')
+adapter.close()
+console.log('PASS installed Options API adapter, named slot, document and native event')
 if (process.argv.includes('--elf')) {
   await writeFile(resolve(directory, 'App.vue'), component('Второй'))
   console.log(run(process.execPath, [...cli.slice(0,2), 'native', '--elf'], directory))
   await copyFile(resolve(directory,'native'), resolve(root,'out/consumer-native'))
+  await copyFile(resolve(directory,'project-bundle.js'), resolve(root,'out/adapter-bundle.js'))
+  await copyFile(resolve(directory,tarball), resolve(root,'out',tarball))
 }
 console.log('PASS installed tarball, offline reinstall, external SFC rebuild and validation', directory)
