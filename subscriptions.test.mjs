@@ -265,3 +265,49 @@ assert.equal(scope.$apollo.queries.count,undefined)
 assert.throws(add)
 console.log('PASS query observers, explicit polling changes, lazy query replacement and beforeUnmount cleanup')
 }
+
+{
+ const replies=[], lifecycle=[], loading=[]
+ let refresh,finish
+ const row={
+  emits:['done'],
+  created(){lifecycle.push('mount');finish=()=>this.$emit('done')},
+  beforeUnmount(){lifecycle.push('unmount')},
+  render(){return h('text',null,'editor')}
+ }
+ const app=createTreeApp({
+  data:()=>({value:null}),
+  apollo:{value:{query:'value',watchLoading(state){loading.push(state)}}},
+  render(){
+   return this.$apollo.queries.value.loading?h('text',null,'loading'):
+    h(row,{onDone:()=>lifecycle.push('done')})
+  }
+ },{configure(a){a.use(installQueries,{
+   query(){return new Promise(resolve=>replies.push(n=>resolve({data:{value:n}})))},
+   observe(args,notify){refresh=notify}
+ })}})
+ const vm=app.mount()
+ const handle=vm.$apollo.queries.value
+ assert.equal(handle.loading,true)
+ const initial=refresh()
+ assert.equal(handle.loading,true,'a pending first result is still loading')
+ replies[1](1);await initial;replies[0](0);await flush()
+ assert.equal(vm.value,1)
+ const close=finish
+ const older=refresh(),current=refresh()
+ await flush()
+ assert.deepEqual(lifecycle,['mount'],'a background refresh must keep the active child mounted')
+ assert.equal(handle.loading,false)
+ close()
+ replies[3](3);await current;replies[2](2);await older;await flush()
+ assert.equal(vm.value,3)
+ assert.deepEqual(lifecycle,['mount','done'])
+ assert.deepEqual(loading,[true,false])
+ const foreground=handle.refetch()
+ assert.equal(handle.loading,true,'an explicit refetch is foreground work')
+ replies[4](4);await foreground;await flush()
+ assert.equal(vm.value,4)
+ assert.deepEqual(loading,[true,false,true,false])
+ app.unmount()
+ console.log('PASS background refresh keeps a mounted child and its pending event, explicit refetch still signals loading')
+}

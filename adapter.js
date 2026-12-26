@@ -182,7 +182,7 @@ export function bindQueries(vm, client, specs) {
     let version = 0
     let stopped = false
     const ready = shallowRef(0)
-    let previous, activeQuery
+    let previous, activeQuery, hasResult = false
     function publish(result) {
       previous = result.data
       if (!option.manual) vm[key] = option.update ? option.update.call(vm, result.data) : result.data[key]
@@ -247,14 +247,20 @@ export function bindQueries(vm, client, specs) {
       ready.value = 0
       activeQuery = args
       previous = undefined
-      loading(Boolean(args))
+      // A notification for the same query keeps its published content alive.
+      // Toggling a loading branch here could discard a child's pending emit.
+      if (!keepObservation) hasResult = false
+      loading(Boolean(args) && !hasResult)
       try {
         if (!keepObservation) observe(args)
         if (!args) return
         const result = await client.query(args)
         if (ticket !== version) return
         publish(result)
-        if (ticket === version) ready.value = ticket
+        if (ticket === version) {
+          hasResult = true
+          ready.value = ticket
+        }
         return result
       } catch (error) {
         if (ticket !== version) return
