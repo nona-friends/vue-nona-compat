@@ -2,11 +2,14 @@ import { h, onUnmounted, reactive, shallowRef, triggerRef } from '@vue/runtime-c
 import { createTreeApp } from './tree-app.js'
 
 // A semantic host for components whose native representation is chosen by a projector.
-export function hostComponent(type, slots = []) {
+export function hostComponent(type, slots = [], slotProps) {
   return { inheritAttrs: false, setup(_, ctx) {
+    const renderSlot = name => slotProps
+      ? ctx.slots[name](slotProps(name, ctx.attrs))
+      : ctx.slots[name]()
     return () => h(type, ctx.attrs, [
-      ...slots.filter(name => ctx.slots[name]).map(name => h(name, {}, ctx.slots[name]())),
-      ...(ctx.slots.default?.() || [])
+      ...slots.filter(name => ctx.slots[name]).map(name => h(name, {}, renderSlot(name))),
+      ...(ctx.slots.default ? renderSlot('default') : [])
     ])
   }}
 }

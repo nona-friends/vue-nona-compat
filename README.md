@@ -94,7 +94,11 @@ const view = projectComponent(Page, {
 createApp(view, { width: 640, height: 480 }).mount()
 ```
 
-`hostComponent` сохраняет атрибуты, обработчики и слоты без параметров.
+`hostComponent` сохраняет атрибуты, обработчики и слоты. Для слотов с параметрами
+передайте третьим аргументом функцию `(name, attrs) => props`. Например,
+`hostComponent('field', ['label'], (name, attrs) => name === 'label' ? { value: attrs.value } : { submit: attrs.onSubmit })`.
+Функция вызывается при рендере только для переданных слотов, включая `default`.
+Без неё слоты вызываются без аргументов.
 Именованные слоты идут в указанном порядке перед default. `visibleNodes`
 пропускает комментарии и поддеревья с ложным `shown`. `readText` объединяет
 текст видимых узлов. `projectComponent` монтирует отдельное логическое

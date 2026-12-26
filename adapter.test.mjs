@@ -35,6 +35,29 @@ await app.applied()
 assert.equal(test.all('button')[0].props.text,'3')
 app.unmount()
 assert.equal(disposed,1)
+const scoped=createTestGui(),seen=[]
+const Scoped=hostComponent('field',['label','absent'],(slot,attrs)=>{
+ seen.push(slot)
+ return slot==='label'?{value:attrs.value}:{submit:attrs.onSubmit}
+})
+const projection=application(scoped.gui,projectComponent({
+ data:()=>({value:4}),
+ render(){return h(Scoped,{value:this.value,onSubmit:()=>this.value++},{
+  label:ctx=>String(ctx?.value),
+  default:ctx=>h('action',{onClick:ctx?.submit},'Add')
+ })}
+},{render(root){
+ const action=visibleNodes(root).find(n=>n.type==='action')
+ return h('button',{onClick:action.props.onClick},readText(root))
+}}))
+projection.mount()
+assert.equal(scoped.all('button')[0].props.text,'4 Add')
+scoped.all('button')[0].events.activate()
+for(let i=0;i<4;i++)await nextTick()
+await projection.applied()
+assert.equal(scoped.all('button')[0].props.text,'5 Add')
+assert.deepEqual(seen,['label','default','label','default'])
+projection.unmount()
 const params=ref(0),calls=[],loading=[]
 let instance,stop
 const api={query(opts){return new Promise(resolve=>calls.push({opts,resolve}))}}
