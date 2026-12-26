@@ -72,6 +72,9 @@ export function application(gui, component, options) {
     for (const n of live) if (!seen.has(n)) {
       if (n.off) n.off()
       n.widget.dispose()
+      // KeepAlive can move this logical node back from its storage container.
+      // Only its active native representation belongs to this scene.
+      n.widget = n.off = n.prev = n.last = null
     }
     live = seen
     if (mounted) reportScene()

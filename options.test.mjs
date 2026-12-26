@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict'
 import { application } from './scene.js'
 import { createTestGui } from './test-gui.mjs'
-import { compileOptions } from './options.mjs'
+import { compileOptions, nativeProfile } from './options.mjs'
 import { createTreeApp } from './tree-app.js'
 import { h, nextTick } from '@vue/runtime-core'
 
 const source = '<script>export default { data(){return {n:3}} }</script><template><n-label :value="n"><template #title>{{n}}</template></n-label></template>'
 const js = compileOptions(source,'App.vue')
+const tableProfile=nativeProfile({elements:['table','tr','td'],nativeEvents:true})
+const table=compileOptions('<template><table><tr v-once><td>{{ title }}</td></tr><tr><td @click.self="up">..</td></tr></table></template>','Grid.vue',tableProfile)
+assert.match(table,/setBlockTracking/)
+assert.doesNotMatch(table,/withModifiers/)
+assert.throws(()=>compileOptions('<template><n-button @click.self="up"/></template>','NoSelf.vue'),/NoSelf.vue.*self/)
 assert.match(js,/resolveComponent\("n-label"\)/)
 assert.match(js,/title:/)
 assert.throws(()=>compileOptions('<template><div/></template>','Unsafe.vue'), /Unsafe.vue.*div/)

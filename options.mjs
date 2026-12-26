@@ -17,12 +17,12 @@ export function nativeProfile({elements=[], attributes={}, ignore=[], nativeEven
   for (const name of ignore) directiveTransforms[name] = () => ({props:[]})
   return {
     elements, styles, directiveTransforms, directives:Object.keys(directiveTransforms),
-    modifiers:[...modifiers,...(nativeEvents ? ['stop','prevent'] : [])],
+    modifiers:[...modifiers,...(nativeEvents ? ['stop','prevent','self'] : [])],
     transforms:[node => {
       if (!nativeEvents || node.type!==1) return
       node.props=node.props.filter(p=>{
         if (p.type!==7 || p.name!=='on' || !p.modifiers.length) return true
-        if (p.modifiers.some(m=>!['stop','prevent'].includes(m.content)))
+        if (p.modifiers.some(m=>!['stop','prevent','self'].includes(m.content)))
           throw Error('Unsupported native event '+p.loc.source)
         p.modifiers=[]
         return Boolean(p.exp)
@@ -51,7 +51,7 @@ export function compileOptions(source, filename, profile = {}) {
       if ((n.tagType===0 || ['transition','transition-group','Transition','TransitionGroup'].includes(n.tag))
           && !tags.has(n.tag)) reject(n,n.tag)
       for(const p of n.props){
-        if(p.type===7 && (!['on','if','else','else-if','model','for','bind','slot',...profile.directives||[]].includes(p.name)
+        if(p.type===7 && (!['on','if','else','else-if','model','for','bind','slot','once',...profile.directives||[]].includes(p.name)
            || p.modifiers.some(m=>!profile.modifiers?.includes(m.content)))) reject(p,p.loc.source)
         if(['innerHTML','outerHTML'].includes(p.arg?.content||p.name)) reject(p,p.loc.source)
       }

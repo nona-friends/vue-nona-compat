@@ -36,6 +36,39 @@ await buildApplication('entry.js', 'out/app.js', {
 в окне отвечает его адаптер. Вызов `unmount()` освобождает компоненты.
 Для проверки выполните `node options.test.mjs`.
 
+### Переключение страниц через KeepAlive
+
+Компонент `KeepAlive` из `vue` сохраняет состояние Vue при смене страницы.
+Поместите в него один активный компонент и дайте ему стабильный ключ.
+
+```js
+import { h, KeepAlive, ref } from 'vue'
+
+// pages maps route names to components registered by the application.
+export function createWorkspace(pages) {
+  const active = ref(Object.keys(pages)[0])
+  return {
+    open(name) {
+      if (!Object.hasOwn(pages, name)) throw Error('Unknown page ' + name)
+      active.value = name
+    },
+    view: {
+      render() {
+        return h(KeepAlive, { max: 6 }, () => h(pages[active.value], { key: active.value }))
+      }
+    }
+  }
+}
+```
+
+При уходе со страницы рендерер снимает нативные подписки и освобождает
+её виджеты. При возврате он заново создаёт их из состояния Vue.
+Храните черновики в модели. Фокус, прокрутка, позиция курсора и выделение
+скрытой страницы автоматически не восстанавливаются. Для приостановки
+фоновой работы используйте `onDeactivated` и `onActivated` в компонентах
+внешнего приложения. Отдельное дерево внутри `projectComponent` живёт
+до размонтирования родителя. Проверка запускается через `node retained.test.mjs`.
+
 ### Адаптация существующего интерфейса
 
 Модуль `vue-nona-compat/adapter` связывает компоненты, которые рассчитаны
@@ -89,8 +122,9 @@ await buildApplication('entry.js', 'out/app.js', {
 
 `nativeProfile` преобразует `v-show` в `shown`, а перечисленные в
 `attributes` директивы в свойства. Ответственность за их отображение
-лежит на функции render. Параметр `nativeEvents` разрешает удалять
-`.stop` и `.prevent` только для сред без всплытия и браузерных действий
+лежит на функции render. В Options API поддерживается `v-once`.
+Параметр `nativeEvents` разрешает удалять
+`.stop`, `.prevent` и `.self` только для сред без всплытия и браузерных действий
 по умолчанию. В `ignore` перечисляйте только ненужные директивы.
 Стили требуют собственного обработчика. HTML нигде не интерпретируется.
 
