@@ -348,3 +348,40 @@ durationTree.unmount()
 console.log('PASS one local sort conversion per row, independent of visible text')
 console.log('PASS independent query scopes, mixin options, imperative query, refresh and disposal')
 console.log('PASS projected slots, visibility, events, query skip, stale result and disposal')
+
+const pendingFactory=[],owners=[]
+const factoryTree=createTreeApp({
+  props:['kind'], data:()=>({page:1,items:[]}),
+  apollo:{items(){
+    owners.push(this.kind)
+    return {
+      query:this.kind,
+      variables(){return {page:this.page}},
+      update(data){return data.rows.map(x=>this.kind+'-'+x)}
+    }
+  }},
+  render(){return h('list',{},this.items.join(','))}
+},{rootProps:{kind:'books'},configure(app){
+  app.use(installQueries,{query(args){return new Promise(resolve=>pendingFactory.push({args,resolve}))}})
+}})
+const factoryVM=factoryTree.mount()
+assert.deepEqual(owners,['books'])
+factoryVM.page=2
+await nextTick()
+assert.deepEqual(pendingFactory.map(x=>x.args),[
+  {query:'books',variables:{page:1}}, {query:'books',variables:{page:2}}
+])
+pendingFactory[1].resolve({data:{rows:['a']}})
+await factoryTree.applied()
+pendingFactory[0].resolve({data:{rows:['late']}})
+await factoryTree.applied()
+assert.equal(readText(factoryVM.$el),'books-a')
+assert.deepEqual(owners,['books'])
+factoryVM.page=3
+await nextTick()
+factoryTree.unmount()
+pendingFactory[2].resolve({data:{rows:['disposed']}})
+await nextTick()
+assert.deepEqual(factoryVM.items,['books-a'])
+assert.equal(factoryVM.$apollo.queries.items,undefined)
+console.log('PASS per-component query factories, reactive variables and stale responses')

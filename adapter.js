@@ -191,13 +191,14 @@ export function bindQueries(vm, client, specs) {
     return release
   }
   for (const key of Object.keys(specs)) {
-    const option = specs[key]
     if (key === '$subscribe') {
-      for (const spec of Object.values(option)) {
+      for (const spec of Object.values(specs[key])) {
         listen(spec, () => true, event => spec.result?.call(vm, event))
       }
       continue
     }
+    // Resolve the factory once per binding. Reactive inputs belong in its callbacks.
+    const option = evaluate(specs[key])
     const params = () => {
       if (evaluate(option.skip)) return null
       const args = {query:evaluate(option.query), variables:evaluate(option.variables) || {}}
