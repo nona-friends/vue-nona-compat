@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 // In a native host there is no browser default action or bubbling.
 // Accept those modifiers only if an adapter explicitly requests that policy.
 export function nativeProfile({elements=[], attributes={}, ignore=[], nativeEvents=false,
-  modifiers=[], styles} = {}) {
+  modifiers=[], styles, legacyForKeys=false} = {}) {
   const bindings = { show:'shown', ...attributes }
   const directiveTransforms = {}
   for (const [name, key] of Object.entries(bindings)) {
@@ -20,7 +20,7 @@ export function nativeProfile({elements=[], attributes={}, ignore=[], nativeEven
     p.modifiers.some(m=>m.content==='prevent') &&
     p.modifiers.every(m=>['stop','prevent','self','exact'].includes(m.content))
   return {
-    elements, styles, directiveTransforms, directives:Object.keys(directiveTransforms), inertGuard,
+    elements, styles, directiveTransforms, directives:Object.keys(directiveTransforms), inertGuard, legacyForKeys,
     modifiers:[...modifiers,...(nativeEvents ? ['stop','prevent','self'] : [])],
     transforms:[node => {
       if (!nativeEvents || node.type!==1) return
@@ -48,11 +48,28 @@ export function compileOptions(source, filename, profile = {}) {
     if(!profile.styles) fail('unsupported style')
     profile.styles(d.styles,filename)
   }
-  const ast = parseTemplate(d.template.content)
   const tags = new Set(profile.elements || [])
+  const isCustomElement = tag => tags.has(tag)
+  const ast = parseTemplate(d.template.content,{isCustomElement,prefixIdentifiers:true})
+  let movedKey = false
+  function normalizeKey(node, reject) {
+    if (node.tag!=='template' || !node.props.some(p=>p.type===7 && p.name==='for')) return
+    const key = p => (p.type===6 && p.name==='key') ||
+      (p.type===7 && p.name==='bind' && p.arg?.isStatic && p.arg.content==='key')
+    const children=node.children.filter(c=>c.type!==3)
+    if (children.length!==1 || children[0].type!==1) return
+    const child=children[0], binding=child.props.find(key)
+    if (!binding) return
+    if (node.props.some(key) || child.props.some(p=>p.type===7 &&
+        ['for','if','else','else-if','slot'].includes(p.name))) reject(binding,'ambiguous key')
+    node.props.push(binding)
+    child.props.splice(child.props.indexOf(binding),1)
+    movedKey = true
+  }
   function visit(n) {
     if(n.type===1){
       const reject = (item, name) => fail('line '+(d.template.loc.start.line+item.loc.start.line-1)+' unsupported '+name)
+      if(profile.legacyForKeys) normalizeKey(n,reject)
       if ((n.tagType===0 || ['transition','transition-group','Transition','TransitionGroup'].includes(n.tag))
           && !tags.has(n.tag)) reject(n,n.tag)
       for(const p of n.props){
@@ -66,7 +83,8 @@ export function compileOptions(source, filename, profile = {}) {
   }
   visit(ast)
   const result = compileTemplate({filename,id:'native',source:d.template.content,
-    compilerOptions:{hoistStatic:false,isCustomElement:t=>tags.has(t),
+    ast:movedKey?ast:undefined,
+    compilerOptions:{hoistStatic:false,isCustomElement,
       nodeTransforms: profile.transforms || [], directiveTransforms:profile.directiveTransforms || {}}})
   if(result.errors.length) fail(result.errors[0])
   const script = d.script ? rewriteDefault(d.script.content,'__nativeOptions') : 'const __nativeOptions={}'
