@@ -30,11 +30,11 @@ export function readText(root) {
 }
 
 // Render the logical component through the same runtime as the native shell.
-export function projectComponent(component, { configure, render, onCommit, dispose }) {
+export function projectComponent(component, { rootProps, configure, render, onCommit, dispose }) {
   return { setup() {
     const current = shallowRef(null)
     let instance
-    const logical = createTreeApp(component, { configure, dispose, commit(root) {
+    const logical = createTreeApp(component, { rootProps, configure, dispose, commit(root) {
       if (current.value === root) triggerRef(current)
       else current.value = root
       if (instance) onCommit?.(instance, root)

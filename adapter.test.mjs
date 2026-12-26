@@ -58,6 +58,24 @@ await projection.applied()
 assert.equal(scoped.all('button')[0].props.text,'5 Add')
 assert.deepEqual(seen,['label','default','label','default'])
 projection.unmount()
+const pageHost=createTestGui(),picked=[]
+const Picker={
+ props:{title:{type:String,default:'unset'},limit:{type:Number,default:2}},
+ emits:['select'],
+ render(){return h('action',{onClick:()=>this.$emit('select',this.limit)},this.title)}
+}
+const seed=Object.freeze({title:'Choice',limit:0,onSelect:n=>picked.push(n)})
+const seeded=application(pageHost.gui,projectComponent(Picker,{
+ rootProps:seed,render(root,vm){
+  const action=visibleNodes(root).find(n=>n.type==='action')
+  return h('button',{onClick:action.props.onClick},vm.title+' '+readText(root))
+ }
+}))
+seeded.mount()
+assert.equal(pageHost.all('button')[0].props.text,'Choice Choice')
+pageHost.all('button')[0].events.activate()
+assert.deepEqual(picked,[0])
+seeded.unmount()
 const params=ref(0),calls=[],loading=[]
 let instance,stop
 const api={query(opts){return new Promise(resolve=>calls.push({opts,resolve}))}}

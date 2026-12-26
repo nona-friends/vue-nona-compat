@@ -29,7 +29,7 @@ await buildApplication('entry.js', 'out/app.js', {
 должен обеспечивать адаптер приложения. Применяйте только доверенные
 скрипты и шаблоны.
 
-`createTreeApp(component, {configure, commit, dispose})` из
+`createTreeApp(component, {rootProps, configure, commit, dispose})` из
 `vue-nona-compat/tree-app` передаёт в configure экземпляр приложения Vue
 до монтирования, в commit — корень логического дерева после обновлений.
 Метод `applied()` ждёт публикации дерева. За подтверждение отрисовки
@@ -105,6 +105,13 @@ createApp(view, { width: 640, height: 480 }).mount()
 дерево в том же экземпляре runtime и размонтирует его с окном. Функция
 `onCommit(instance, root)` сообщает об изменении логического дерева.
 Для измерений нативной сцены используйте `onScene` в параметрах окна.
+
+Обе функции, `projectComponent` и `createTreeApp`, принимают необязательный
+параметр `rootProps`. Vue получает этот объект при создании приложения.
+Например, `rootProps: {title: 'Выбор', limit: 0, onSelect: selectItem}`
+задаёт начальные props и обработчик события `select` корневого компонента.
+Замена объекта после запуска не обновляет корневые props. Для меняющихся
+данных используйте реактивное состояние или компонент-обёртку.
 
 Настройте сборку в отдельном файле
 
