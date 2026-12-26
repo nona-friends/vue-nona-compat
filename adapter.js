@@ -53,8 +53,14 @@ export function bindQueries(vm, client, specs) {
   for (const key of Object.keys(specs)) {
     const option = specs[key]
     const evaluate = f => typeof f === 'function' ? f.call(vm) : f
-    const params = () => evaluate(option.skip) ? null :
-      {query:evaluate(option.query), variables:evaluate(option.variables) || {}}
+    const params = () => {
+      if (evaluate(option.skip)) return null
+      const args = {query:evaluate(option.query), variables:evaluate(option.variables) || {}}
+      for (const name of ['errorPolicy', 'fetchPolicy', 'context']) {
+        if (Object.hasOwn(option, name)) args[name] = evaluate(option[name])
+      }
+      return args
+    }
     let version = 0
     let stopped = false
     const handle = reactive({loading:false, refetch:() => execute(params())})

@@ -112,5 +112,24 @@ assert.equal(instance.value,2)
 release()
 await manual.refetch()
 assert.equal(count,3)
+const scope=ref('a'),sent=[],responses=[]
+const partial={async query(args){
+ sent.push(args)
+ return {data:{rows:[null,5]},errors:[{message:'one row unavailable'}]}
+}}
+const stopPartial=bindQueries(instance,partial,{value:{
+ query:'rows',variables:{limit:2},errorPolicy:'all',fetchPolicy:'network-only',
+ context(){return {scope:scope.value}},update:data=>data.rows.filter(Boolean)[0],
+ result:reply=>responses.push(reply.errors[0].message)
+}})
+await nextTick()
+assert.deepEqual(sent[0],{query:'rows',variables:{limit:2},errorPolicy:'all',fetchPolicy:'network-only',context:{scope:'a'}})
+assert.equal(instance.value,5)
+scope.value='b'
+await nextTick()
+await nextTick()
+assert.equal(sent[1].context.scope,'b')
+assert.deepEqual(responses,['one row unavailable','one row unavailable'])
+stopPartial()
 query.unmount()
 console.log('PASS projected slots, visibility, events, query skip, stale result and disposal')
