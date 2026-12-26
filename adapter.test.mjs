@@ -218,5 +218,28 @@ assert.equal(readText(formVM.$el),'updated!')
 assert.deepEqual(recorded,['x'])
 form.unmount()
 console.log('PASS value/input bridge, slot forwarding and silent model updates')
+const {hostTable}=await import('./adapter.js')
+const Rows=hostTable({rowKey:obj=>obj.id})
+const items=ref([{id:'a',points:0},{id:'b',points:2}])
+const rowEvents=[]
+const grid=createTreeApp({render(){
+ return h(Rows,{items:items.value,fields:[{key:'points'},'id']},{
+  'cell(points)':({item,value,index,field})=>h('action',{onClick:()=>rowEvents.push([item.id,index,field.key,value])},String(value))
+ })
+}})
+const tableVM=grid.mount()
+const body=()=>visibleNodes(tableVM.$el).filter(n=>n.type==='host-row')
+const firstRow=body()[0]
+assert.equal(readText(firstRow),'0 a')
+items.value.reverse()
+await grid.applied()
+assert.equal(body()[1],firstRow)
+visibleNodes(firstRow).find(n=>n.type==='action').props.onClick()
+assert.deepEqual(rowEvents,[['a',1,'points',0]])
+items.value=[]
+await grid.applied()
+assert.equal(body().length,0)
+grid.unmount()
+console.log('PASS table scoped cells, missing slot, zero value, keyed reorder and refreshed index')
 console.log('PASS independent query scopes, mixin options, imperative query, refresh and disposal')
 console.log('PASS projected slots, visibility, events, query skip, stale result and disposal')
