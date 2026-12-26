@@ -48,17 +48,28 @@ export function hostComponent(type, slots = [], slotProps) {
 // Build semantic, keyed rows for a projector. Layout stays in the native view.
 export function hostTable({rowKey=item=>item.id} = {}) {
   return {inheritAttrs:false, setup(_, {attrs, slots}) {
+    const expanded = new WeakMap()
     return () => {
       const fields = attrs.fields.map(f => typeof f === 'string' ? {key:f} : f)
       return h('host-table', {fields}, attrs.items.map((item,index) => {
         const key = rowKey(item,index)
         if (key == null) throw Error('Missing table row key at '+index)
-        return h('host-row', {key,item,index}, fields.map(field => {
+        let details
+        if (slots['row-details']) {
+          if (!expanded.has(item)) expanded.set(item, shallowRef(Boolean(item._showDetails)))
+          const open = expanded.get(item)
+          details = {detailsShowing:open.value, toggleDetails:() => { open.value = !open.value }}
+        }
+        const cells = fields.map(field => {
           const value = item[field.key]
           const slot = slots['cell('+field.key+')'] || slots['cell()']
           return h('host-cell', {key:field.key,field},
-            slot ? slot({item,field,index,value}) : String(value ?? ''))
-        }))
+            slot ? slot({item,field,index,value,...details}) : String(value ?? ''))
+        })
+        if (details?.detailsShowing) {
+          cells.push(h('host-details', {}, slots['row-details']({item,index,...details})))
+        }
+        return h('host-row', {key,item,index}, cells)
       }))
     }
   }}
