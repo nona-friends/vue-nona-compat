@@ -114,7 +114,9 @@ export function compileOptions(source, filename, profile = {}) {
       nodeTransforms: profile.transforms || [], directiveTransforms:profile.directiveTransforms || {}}})
   if(result.errors.length) fail(result.errors[0])
   const script = d.script ? rewriteDefault(d.script.content,'__nativeOptions') : 'const __nativeOptions={}'
-  return script+'\n'+result.code+'\n__nativeOptions.render=render\nexport default __nativeOptions'
+  // Bundled import() may lack Symbol.toStringTag. Vue also checks this flag
+  // before unwrapping the component's default export in defineAsyncComponent.
+  return script+'\n'+result.code+'\n__nativeOptions.render=render\nexport const __esModule=true\nexport default __nativeOptions'
 }
 
 export const optionsSfc = (profile = {}) => ({ name:'native-options',setup(build) {

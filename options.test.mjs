@@ -151,3 +151,28 @@ searchVM.$el.props.limit('many')
 assert.equal(searchVM.size,'many')
 componentRoot.unmount()
 console.log('PASS opt-in component model trim and number via Vue emits')
+
+// Single-file bundles turn import() into a promise of a plain namespace.
+// Verify Vue can still unwrap the component and receive its declared prop.
+const { build } = await import('esbuild')
+const lazy = await build({
+  bundle:true, write:false, format:'esm', platform:'neutral',
+  stdin:{contents:`import {defineAsyncComponent} from 'vue'
+    export default defineAsyncComponent(()=>import('./Lazy.vue'))`},
+  plugins:[{name:'sample',setup(b){
+    b.onResolve({filter:/^vue$/},()=>({path:import.meta.resolve('@vue/runtime-core'),external:true}))
+    b.onResolve({filter:/Lazy\.vue$/},()=>({path:'Lazy.vue',namespace:'sample'}))
+    b.onLoad({filter:/.*/,namespace:'sample'},({path})=>({contents:compileOptions(
+      '<script>export default {props:["title"]}</script><template><note :label="title" /></template>',
+      path,nativeProfile({elements:['note']}))}))
+  }}]
+})
+const Lazy=(await import('data:text/javascript,'+encodeURIComponent(lazy.outputFiles[0].text))).default
+const lazyTree=createTreeApp({render(){return h(Lazy,{title:'Hello'})}})
+const lazyVM=lazyTree.mount()
+await new Promise(resolve=>setImmediate(resolve))
+await lazyTree.applied()
+assert.equal(lazyVM.$el.type,'note')
+assert.equal(lazyVM.$el.props.label,'Hello')
+lazyTree.unmount()
+console.log('PASS bundled async component receives its declared prop')
