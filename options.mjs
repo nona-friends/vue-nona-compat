@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 // In a native host there is no browser default action or bubbling.
 // Accept those modifiers only if an adapter explicitly requests that policy.
 export function nativeProfile({elements=[], attributes={}, ignore=[], nativeEvents=false,
-  modifiers=[], styles, legacyForKeys=false, keyEvents=false} = {}) {
+  modifiers=[], styles, legacyForKeys=false, keyEvents=false, renderScript=false} = {}) {
   const bindings = { show:'shown', ...attributes }
   const directiveTransforms = {}
   for (const [name, key] of Object.entries(bindings)) {
@@ -24,7 +24,7 @@ export function nativeProfile({elements=[], attributes={}, ignore=[], nativeEven
     p.modifiers.every(m=>['ctrl','shift','meta','alt','exact','enter','esc','up','down',
       'left','right','space','tab','delete'].includes(m.content))
   return {
-    elements, styles, directiveTransforms, directives:Object.keys(directiveTransforms), inertGuard, legacyForKeys, keyGuard,
+    elements, styles, directiveTransforms, directives:Object.keys(directiveTransforms), inertGuard, legacyForKeys, keyGuard, renderScript,
     modifiers:[...modifiers,...(nativeEvents ? ['stop','prevent','self'] : [])],
     transforms:[node => {
       if (!nativeEvents || node.type!==1) return
@@ -47,12 +47,13 @@ export function compileOptions(source, filename, profile = {}) {
   const {descriptor:d,errors} = parse(source,{filename})
   const fail = message => { throw Error(filename + ' ' + message) }
   if(errors.length) fail(errors[0])
-  if(!d.template || d.scriptSetup || d.script?.lang || d.template.lang ||
-     d.script?.src || d.template.src || d.customBlocks.length) fail('expected inline JS and template')
+  if((!d.template && !(d.script && profile.renderScript)) || d.scriptSetup || d.script?.lang || d.template?.lang ||
+     d.script?.src || d.template?.src || d.customBlocks.length) fail('expected inline JS and template')
   if(d.styles.length) {
     if(!profile.styles) fail('unsupported style')
     profile.styles(d.styles,filename)
   }
+  if(!d.template) return d.script.content
   const tags = new Set(profile.elements || [])
   const isCustomElement = tag => tags.has(tag)
   const ast = parseTemplate(d.template.content,{isCustomElement,prefixIdentifiers:true})

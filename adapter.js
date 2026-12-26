@@ -1,6 +1,26 @@
 import { h, onUnmounted, reactive, shallowRef, triggerRef } from '@vue/runtime-core'
 import { createTreeApp } from './tree-app.js'
 
+// Limited bridge for trusted render(h, {props}) modules with flat vnode data.
+export function functionalRender(component) {
+  const {functional, render, ...options} = component
+  if (!functional || typeof render !== 'function') throw TypeError('Expected a functional render component')
+  function create(type, data, children) {
+    if (!data || Array.isArray(data) || typeof data !== 'object') {
+      return h(type, null, children === undefined ? data : children)
+    }
+    for (const name of Object.keys(data)) {
+      if (!['class','key','attrs','props'].includes(name)) throw TypeError('Unsupported vnode data '+name)
+    }
+    const args = { ...data.attrs, ...data.props }
+    if ('innerHTML' in args || 'outerHTML' in args) throw TypeError('Unsupported markup')
+    if ('class' in data) args.class = data.class
+    if ('key' in data) args.key = data.key
+    return h(type, args, children)
+  }
+  return { ...options, render() { return render.call(this, create, {props:this.$props}) } }
+}
+
 // A semantic host for components whose native representation is chosen by a projector.
 export function hostComponent(type, slots = [], slotProps) {
   return { inheritAttrs: false, setup(_, ctx) {

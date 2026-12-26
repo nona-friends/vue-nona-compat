@@ -7,6 +7,26 @@ import { h, nextTick } from '@vue/runtime-core'
 
 const source = '<script>export default { data(){return {n:3}} }</script><template><n-label :value="n"><template #title>{{n}}</template></n-label></template>'
 const js = compileOptions(source,'App.vue')
+const only='<script>export default {render(){return "ready"}}</script>'
+assert.throws(()=>compileOptions(only,'Implicit.vue'),/Implicit.vue/)
+const handwritten=nativeProfile({renderScript:true})
+const inline=compileOptions(only,'Cell.vue',handwritten)
+const module=await import('data:text/javascript,'+encodeURIComponent(inline))
+assert.equal(module.default.render(),'ready')
+for(const bad of ['<script setup>const x=42</script>','<script src="file.js"></script>',only+'<style>p{}</style>'])
+ assert.throws(()=>compileOptions(bad,'Rejected.vue',handwritten),/Rejected.vue/)
+const {functionalRender}=await import('./adapter.js')
+const oldCell=functionalRender({functional:true,props:['n'],render(make,{props}){
+ return make('label',{attrs:{id:'row'},class:'cell'},[make('slot-value',{props:{value:props.n}})])
+}})
+const vnode=oldCell.render.call({$props:{n:0}})
+assert.equal(vnode.props.id,'row')
+assert.equal(vnode.children[0].props.value,0)
+assert.equal(vnode.props.class,'cell')
+assert.equal(oldCell.functional,undefined)
+assert.throws(()=>functionalRender({render(){}}),/functional/)
+const invalid=functionalRender({functional:true,render:make=>make('field',{domProps:{innerHTML:'x'}})})
+assert.throws(()=>invalid.render.call({}),/domProps/)
 const tableProfile=nativeProfile({elements:['table','tr','td'],nativeEvents:true})
 const table=compileOptions('<template><table><tr v-once><td>{{ title }}</td></tr><tr><td @click.self="up">..</td></tr></table></template>','Grid.vue',tableProfile)
 assert.match(table,/setBlockTracking/)
