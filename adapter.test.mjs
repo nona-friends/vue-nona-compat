@@ -3,7 +3,8 @@ import { h, nextTick, ref } from '@vue/runtime-core'
 import { createTestGui } from './test-gui.mjs'
 import { application } from './scene.js'
 import { compileOptions, nativeProfile } from './options.mjs'
-import { projectComponent, hostComponent, visibleNodes, readText, bindQueries } from './adapter.js'
+import { projectComponent, hostComponent, visibleNodes, readText, bindQueries, installQueries } from './adapter.js'
+import { createTreeApp } from './tree-app.js'
 
 const cfg=nativeProfile({elements:['section'], nativeEvents:true, attributes:{note:'plain'}})
 const output=compileOptions('<template><section v-show="ok" @click.stop="go" v-note="msg"/></template>','Sample.vue',cfg)
@@ -150,4 +151,51 @@ assert.equal(sent[1].context.scope,'b')
 assert.deepEqual(responses,['one row unavailable','one row unavailable'])
 stopPartial()
 query.unmount()
+const instances=[],pending=[],delivered=[],showFirst=ref(true)
+const source={
+ query({query,variables}){
+  assert.equal(this,source)
+  if(query==='details')return Promise.resolve({data:42})
+  return new Promise(resolve=>pending.push({id:variables.id,resolve}))
+ }
+}
+const child={
+ props:['id'],
+ data:()=>({row:'empty',extra:''}),
+ mixins:[{apollo:{extra:{query:'details',update:data=>data}}}],
+ apollo:{row:{query:'lookup',variables(){return {id:this.id}},result(){delivered.push(this.id)}}},
+ created(){instances.push(this)},
+ render(){return h('entry',{},this.row+' '+this.extra)}
+}
+const siblings=createTreeApp({
+ render(){return h('box',{},[showFirst.value?h(child,{key:1,id:1}):null,h(child,{key:2,id:2})])}
+},{configure(app){app.use(installQueries,source)}})
+siblings.mount()
+await nextTick()
+assert.deepEqual(pending.map(x=>x.id),[1,2])
+const [a,b]=instances.map(x=>x.$apollo)
+assert.notEqual(a.queries.row,b.queries.row)
+assert.equal(a.queries.row.loading,true)
+assert.equal(instances[0].extra,42)
+assert.deepEqual(await b.query({query:'details'}),{data:42})
+const inactive=a.queries.row
+showFirst.value=false
+await siblings.applied()
+assert.equal(inactive.loading,false)
+assert.equal(a.queries.row,undefined)
+assert.equal(b.queries.row.loading,true)
+pending[0].resolve({data:{row:'late'}})
+pending[1].resolve({data:{row:'ready'}})
+await siblings.applied()
+assert.deepEqual(delivered,[2])
+assert.equal(instances[1].row,'ready')
+const last=b.queries.row.refetch()
+assert.equal(pending[2].id,2)
+pending[2].resolve({data:{row:'new'}})
+await last
+assert.equal(instances[1].row,'new')
+siblings.unmount()
+assert.deepEqual(Object.keys(b.queries),[])
+assert.equal(source.queries,undefined)
+console.log('PASS independent query scopes, mixin options, imperative query, refresh and disposal')
 console.log('PASS projected slots, visibility, events, query skip, stale result and disposal')

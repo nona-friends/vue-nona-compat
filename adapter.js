@@ -100,3 +100,26 @@ export function bindQueries(vm, client, specs) {
   }
   return () => cleanup.forEach(fn => fn())
 }
+
+// Vue plugin for a shared transport. The query handles belong to the
+// component, so two mounted rows can both declare a query named "item".
+export function installQueries(app, transport) {
+  if (typeof transport?.query !== 'function') throw TypeError('Expected a query transport')
+  if ('$apollo' in app.config.globalProperties) throw Error('A query client is already installed')
+  const release = new WeakMap()
+  const strategies = app.config.optionMergeStrategies
+  strategies.apollo ??= (base, local) => ({ ...base, ...local })
+  app.mixin({
+    beforeCreate() {
+      this.$apollo = { queries: Object.create(null), query: args => transport.query(args) }
+    },
+    created() {
+      const specs = this.$options.apollo
+      if (specs) release.set(this, bindQueries(this, this.$apollo, specs))
+    },
+    beforeUnmount() {
+      release.get(this)?.()
+      release.delete(this)
+    }
+  })
+}

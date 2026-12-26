@@ -173,7 +173,31 @@ app.addShortcut(0xff0d, 4, () => {
 Ожидаются один документ на файл и ациклические импорты без повторов.
 Валидация схемы, выполнение запросов и кэш остаются за приложением.
 
-Для асинхронных данных вызовите в created
+Для нескольких компонентов с общим транспортом установите плагин
+в `configure` до монтирования дерева с включённым Options API.
+
+```js
+import { installQueries } from 'vue-nona-compat/adapter'
+
+function configure(app) {
+  app.use(installQueries, {
+    async query({ query, variables }) {
+      return { data: { row: await loadRow(query, variables.id) } }
+    }
+  })
+}
+```
+
+Определите `loadRow` в приложении. У каждого компонента свои обработчики
+`this.$apollo.queries`, даже когда имена полей совпадают. Плагин объединяет
+поля `apollo` из mixin и компонента, запускает привязки в `created` и снимает
+их в `beforeUnmount`. `this.$apollo.queries.row.refetch()` обновляет конкретное
+поле. Прямой вызов `this.$apollo.query(args)` делегирует обработку транспорту,
+поэтому результат и отмену такого вызова контролирует приложение. Плагин
+реализует только перечисленные операции. Используйте один способ привязки
+на компонент.
+
+Для ручного управления вызовите в created
 `this.release = bindQueries(this, client, this.$options.apollo)`
 и в beforeUnmount вызовите `this.release()`. Функция экспортируется из
 `vue-nona-compat/adapter`. Предоставьте свой клиент на экземпляр компонента
