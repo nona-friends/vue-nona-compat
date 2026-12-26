@@ -283,5 +283,51 @@ assert.equal(ordered.$el.props.sortBy,'rank')
 assert.equal(ordered.$el.props.sortDesc,false)
 sortable.unmount()
 console.log('PASS controlled column sorting and rejection of unknown or fixed columns')
+const pageNumber=ref(2)
+const localRows=hostTable({localPaging:true,localSort:true})
+const fixtures=Object.freeze([{id:1,n:4},{id:2,n:10},{id:3,n:4},{id:4,n:1},{id:5,n:30}])
+const localTree=createTreeApp({render(){return h(localRows,{items:fixtures,
+  fields:['id',{key:'n',sortable:true}],'current-page':pageNumber.value,perPage:2},
+  {'cell(n)':({index,item})=>h('x',{},index+'='+item.n)})}})
+const localVM=localTree.mount(),localTable=()=>localVM.$el
+const slice=()=>localTable().children.map(n=>[n.props.item.id,n.props.index,readText(n)])
+assert.deepEqual(slice(),[[3,0,'3 0=4'],[4,1,'4 1=1']])
+assert.equal(localTable().props.totalRows,5)
+const savedNode=localTable().children[0]
+localTable().props.onSort('n')
+await localTree.applied()
+assert.equal(localTable().children[0],savedNode)
+assert.deepEqual(slice().map(r=>r[0]),[3,2])
+localTable().props.onSort('id')
+await localTree.applied()
+assert.equal(localTable().props.sortBy,'n')
+localTable().props.onSort('n')
+pageNumber.value=1
+await localTree.applied()
+assert.deepEqual(slice().map(r=>r[0]),[5,2])
+assert.equal(localTable().props.sortDesc,true)
+pageNumber.value=3
+await localTree.applied()
+assert.deepEqual(slice(),[[4,0,'4 0=1']])
+pageNumber.value=4
+await localTree.applied()
+assert.deepEqual(slice(),[])
+localTree.unmount()
+const passthrough=createTreeApp({render(){return h(Rows,{items:fixtures,currentPage:2,perPage:2,fields:['id']})}})
+assert.equal(passthrough.mount().$el.children.length,5)
+passthrough.unmount()
+const controlled=createTreeApp({render(){return h(localRows,{items:fixtures,perPage:2,
+  fields:[{key:'n',sortable:true}],sortBy:'n',onSortChanged:change=>sorts.push(change)})}})
+const head=controlled.mount()
+head.$el.props.onSort('n')
+await controlled.applied()
+assert.deepEqual(sorts.at(-1),{sortBy:'n',sortDesc:true})
+assert.deepEqual(head.$el.children.map(n=>n.props.item.id),[1,2])
+controlled.unmount()
+for(const perPage of [undefined,0,1.5,-1]){
+  const render=localRows.setup({}, {attrs:{items:fixtures,perPage,fields:['id']},slots:{}})
+  assert.throws(render,/positive table page/)
+}
+console.log('PASS optional local sort before paging, stable ties, page indices and immutable items')
 console.log('PASS independent query scopes, mixin options, imperative query, refresh and disposal')
 console.log('PASS projected slots, visibility, events, query skip, stale result and disposal')

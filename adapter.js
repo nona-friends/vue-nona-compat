@@ -46,12 +46,14 @@ export function hostComponent(type, slots = [], slotProps) {
 }
 
 // Build semantic, keyed rows for a projector. Layout stays in the native view.
-export function hostTable({rowKey=item=>item.id} = {}) {
+export function hostTable({rowKey=item=>item.id,localPaging=false,localSort=false} = {}) {
   return {inheritAttrs:false, setup(_, {attrs, slots}) {
     const expanded = new WeakMap()
+    const order = shallowRef({sortBy:undefined,sortDesc:false})
     return () => {
       const fields = attrs.fields.map(f => typeof f === 'string' ? {key:f} : f)
       const props = {fields}
+      let rows = attrs.items
       if (attrs.onSortChanged) {
         const sortBy = attrs.sortBy ?? attrs['sort-by']
         const sortDesc = Boolean(attrs.sortDesc ?? attrs['sort-desc'])
@@ -60,8 +62,31 @@ export function hostTable({rowKey=item=>item.id} = {}) {
             attrs.onSortChanged({sortBy:key, sortDesc:key===sortBy && !sortDesc})
           }
         }})
+      } else if (localSort) {
+        const {sortBy,sortDesc} = order.value
+        const sortable = key => fields.some(f => f.key===key && f.sortable)
+        if (sortable(sortBy)) {
+          const numeric = rows.every(row=>Number.isFinite(row[sortBy]))
+          rows = [...rows].sort((a,b) => {
+            const left = a[sortBy] ?? '', right = b[sortBy] ?? ''
+            const x = numeric ? left : String(left), y = numeric ? right : String(right)
+            return (x < y ? -1 : x > y ? 1 : 0) * (sortDesc ? -1 : 1)
+          })
+        }
+        Object.assign(props, {sortBy,sortDesc,onSort(key) {
+          if (sortable(key)) order.value = {sortBy:key,sortDesc:key===sortBy && !sortDesc}
+        }})
       }
-      return h('host-table', props, attrs.items.map((item,index) => {
+      if (localPaging) {
+        const page = Number(attrs.currentPage ?? attrs['current-page'] ?? 1)
+        const perPage = Number(attrs.perPage ?? attrs['per-page'])
+        if (![page,perPage].every(n=>Number.isSafeInteger(n) && n>0))
+          throw RangeError('Expected a positive table page and page size')
+        const offset = (page-1)*perPage
+        Object.assign(props, {page,perPage,totalRows:rows.length})
+        rows = rows.slice(offset,offset+perPage)
+      }
+      return h('host-table', props, rows.map((item,index) => {
         const key = rowKey(item,index)
         if (key == null) throw Error('Missing table row key at '+index)
         let details
