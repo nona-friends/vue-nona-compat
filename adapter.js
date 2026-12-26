@@ -46,7 +46,8 @@ export function hostComponent(type, slots = [], slotProps) {
 }
 
 // Build semantic, keyed rows for a projector. Layout stays in the native view.
-export function hostTable({rowKey=item=>item.id,localPaging=false,localSort=false} = {}) {
+export function hostTable({rowKey=item=>item.id,localPaging=false,localSort=false,
+  sortValue=(item,key)=>item[key]} = {}) {
   return {inheritAttrs:false, setup(_, {attrs, slots}) {
     const expanded = new WeakMap()
     const order = shallowRef({sortBy:undefined,sortDesc:false})
@@ -66,12 +67,13 @@ export function hostTable({rowKey=item=>item.id,localPaging=false,localSort=fals
         const {sortBy,sortDesc} = order.value
         const sortable = key => fields.some(f => f.key===key && f.sortable)
         if (sortable(sortBy)) {
-          const numeric = rows.every(row=>Number.isFinite(row[sortBy]))
-          rows = [...rows].sort((a,b) => {
-            const left = a[sortBy] ?? '', right = b[sortBy] ?? ''
-            const x = numeric ? left : String(left), y = numeric ? right : String(right)
+          const pairs = rows.map(item=>({item,value:sortValue(item,sortBy)}))
+          const numeric = pairs.every(row=>Number.isFinite(row.value))
+          if (!numeric) for (const row of pairs) row.value = String(row.value ?? '')
+          pairs.sort(({value:x},{value:y}) => {
             return (x < y ? -1 : x > y ? 1 : 0) * (sortDesc ? -1 : 1)
           })
+          rows = pairs.map(row=>row.item)
         }
         Object.assign(props, {sortBy,sortDesc,onSort(key) {
           if (sortable(key)) order.value = {sortBy:key,sortDesc:key===sortBy && !sortDesc}

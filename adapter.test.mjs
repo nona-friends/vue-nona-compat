@@ -329,5 +329,22 @@ for(const perPage of [undefined,0,1.5,-1]){
   assert.throws(render,/positive table page/)
 }
 console.log('PASS optional local sort before paging, stable ties, page indices and immutable items')
+let conversions=0
+const durations=hostTable({localSort:true,localPaging:true,sortValue:(item,key)=>{
+  conversions++
+  return key==='duration'?item.ms:item[key]
+}})
+const durationRows=[{id:1,duration:'1 min',ms:60000},{id:2,duration:'15 s',ms:15000},
+  {id:3,duration:'2 min',ms:120000}]
+const durationTree=createTreeApp({render(){return h(durations,{items:durationRows,
+  fields:[{key:'duration',sortable:true}],perPage:2})}})
+const durationVM=durationTree.mount()
+assert.equal(conversions,0)
+durationVM.$el.props.onSort('duration')
+await durationTree.applied()
+assert.deepEqual(durationVM.$el.children.map(readText),['15 s','1 min'])
+assert.equal(conversions,3)
+durationTree.unmount()
+console.log('PASS one local sort conversion per row, independent of visible text')
 console.log('PASS independent query scopes, mixin options, imperative query, refresh and disposal')
 console.log('PASS projected slots, visibility, events, query skip, stale result and disposal')
