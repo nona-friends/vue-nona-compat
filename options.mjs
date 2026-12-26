@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 // In a native host there is no browser default action or bubbling.
 // Accept those modifiers only if an adapter explicitly requests that policy.
 export function nativeProfile({elements=[], attributes={}, ignore=[], nativeEvents=false,
-  modifiers=[], styles, legacyForKeys=false} = {}) {
+  modifiers=[], styles, legacyForKeys=false, keyEvents=false} = {}) {
   const bindings = { show:'shown', ...attributes }
   const directiveTransforms = {}
   for (const [name, key] of Object.entries(bindings)) {
@@ -19,13 +19,18 @@ export function nativeProfile({elements=[], attributes={}, ignore=[], nativeEven
   const inertGuard = p => nativeEvents && p.name==='on' && !p.exp &&
     p.modifiers.some(m=>m.content==='prevent') &&
     p.modifiers.every(m=>['stop','prevent','self','exact'].includes(m.content))
+  const keyGuard = p => keyEvents && p.name==='on' && p.exp && p.arg?.isStatic &&
+    ['keydown','keyup'].includes(p.arg.content) && p.modifiers.length>0 &&
+    p.modifiers.every(m=>['ctrl','shift','meta','alt','exact','enter','esc','up','down',
+      'left','right','space','tab','delete'].includes(m.content))
   return {
-    elements, styles, directiveTransforms, directives:Object.keys(directiveTransforms), inertGuard, legacyForKeys,
+    elements, styles, directiveTransforms, directives:Object.keys(directiveTransforms), inertGuard, legacyForKeys, keyGuard,
     modifiers:[...modifiers,...(nativeEvents ? ['stop','prevent','self'] : [])],
     transforms:[node => {
       if (!nativeEvents || node.type!==1) return
       node.props=node.props.filter(p=>{
         if (p.type!==7 || p.name!=='on' || !p.modifiers.length) return true
+        if (keyGuard(p)) return true
         if (inertGuard(p)) return false
         if (p.modifiers.some(m=>!['stop','prevent','self'].includes(m.content)))
           throw Error('Unsupported native event '+p.loc.source)
@@ -52,6 +57,7 @@ export function compileOptions(source, filename, profile = {}) {
   const isCustomElement = tag => tags.has(tag)
   const ast = parseTemplate(d.template.content,{isCustomElement,prefixIdentifiers:true})
   let movedKey = false
+  let usesKeys = false
   function normalizeKey(node, reject) {
     if (node.tag!=='template' || !node.props.some(p=>p.type===7 && p.name==='for')) return
     const key = p => (p.type===6 && p.name==='key') ||
@@ -73,6 +79,7 @@ export function compileOptions(source, filename, profile = {}) {
       if ((n.tagType===0 || ['transition','transition-group','Transition','TransitionGroup'].includes(n.tag))
           && !tags.has(n.tag)) reject(n,n.tag)
       for(const p of n.props){
+        if(p.type===7 && profile.keyGuard?.(p)) { usesKeys=true; continue }
         if(p.type===7 && profile.inertGuard?.(p)) continue
         if(p.type===7 && (!['on','if','else','else-if','model','for','bind','slot','once',...profile.directives||[]].includes(p.name)
            || p.modifiers.some(m=>!profile.modifiers?.includes(m.content)))) reject(p,p.loc.source)
@@ -85,6 +92,7 @@ export function compileOptions(source, filename, profile = {}) {
   const result = compileTemplate({filename,id:'native',source:d.template.content,
     ast:movedKey?ast:undefined,
     compilerOptions:{hoistStatic:false,isCustomElement,
+      runtimeModuleName:usesKeys?'vue-nona-compat/keys':'vue',
       nodeTransforms: profile.transforms || [], directiveTransforms:profile.directiveTransforms || {}}})
   if(result.errors.length) fail(result.errors[0])
   const script = d.script ? rewriteDefault(d.script.content,'__nativeOptions') : 'const __nativeOptions={}'

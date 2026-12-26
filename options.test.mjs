@@ -24,6 +24,30 @@ assert.match(keyed,/key: r\.id/)
 assert.match(keyed,/KEYED_FRAGMENT/)
 assert.throws(()=>compileOptions(legacyList.replace('<n-cell','<n-col/><n-cell'),'Ambiguous.vue',legacy),/Ambiguous.vue.*key/)
 assert.throws(()=>compileOptions(legacyList.replace('<n-cell','<n-cell v-if="r.ok"'),'Branch.vue',legacy),/Branch.vue.*key/)
+const keys=nativeProfile({nativeEvents:true,keyEvents:true})
+const editor='<template><editor @keydown.ctrl.enter.exact="send" @keydown.shift.ctrl.enter="queue" @keydown.exact.esc="cancel" @keyup.up="previous"/></template>'
+assert.throws(()=>compileOptions(editor,'Strict.vue',tableProfile),/Strict.vue.*ctrl/)
+assert.throws(()=>compileOptions('<template><editor @click.ctrl="action"/></template>','Pointer.vue',keys),/Pointer.vue.*ctrl/)
+assert.throws(()=>compileOptions('<template><editor @keydown.unknown="action"/></template>','Other.vue',keys),/Other.vue.*unknown/)
+const shortcuts=compileOptions(editor,'Keys.vue',keys)
+assert.match(shortcuts,/vue-nona-compat\/keys/)
+const {dispatchKey}=await import('./keys.js')
+const renderCode=shortcuts.replaceAll('vue-nona-compat/keys',new URL('./keys.js',import.meta.url).href)
+const form=(await import('data:text/javascript,'+encodeURIComponent(renderCode))).default
+const calls=[]
+let handlers
+const keyApp=createTreeApp({...form,methods:{
+  send(){calls.push('send')},queue(){calls.push('queue')},
+  cancel(){calls.push('cancel')},previous(){calls.push('previous')}
+}},{configure(app){app.component('editor',{render(){return h('field',this.$attrs)}})},
+ commit(root){handlers=root.children[0].props}})
+keyApp.mount()
+for(const event of [{key:'Enter'},{key:'Enter',ctrlKey:true,altKey:true},{key:'Enter',ctrlKey:true},
+  {key:'Enter',ctrlKey:true,shiftKey:true},{key:'Escape',metaKey:true},{key:'Escape'}])
+ dispatchKey(handlers,'keydown',event)
+dispatchKey(handlers,'keyup',{key:'ArrowUp'})
+assert.deepEqual(calls,['send','queue','cancel','previous'])
+keyApp.unmount()
 assert.match(js,/resolveComponent\("n-label"\)/)
 assert.match(js,/title:/)
 assert.throws(()=>compileOptions('<template><div/></template>','Unsafe.vue'), /Unsafe.vue.*div/)
