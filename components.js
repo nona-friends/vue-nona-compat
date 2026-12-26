@@ -34,3 +34,19 @@ export const NInput = {
     })
   }
 }
+export const NTextView = {
+  props: {
+    modelValue: { type: String, default: '' },
+    accessibleName: String,
+    editable: { type: Boolean, default: true },
+    wrap: { type: Boolean, default: true }
+  },
+  emits: ['update:modelValue'],
+  setup(p, { emit }) {
+    return () => h('textview', {
+      modelValue: p.modelValue, accessibleName: p.accessibleName,
+      editable: p.editable, wrap: p.wrap,
+      'onUpdate:modelValue': value => emit('update:modelValue', value)
+    })
+  }
+}
