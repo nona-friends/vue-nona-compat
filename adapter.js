@@ -45,12 +45,15 @@ export function hostComponent(type, slots = [], slotProps) {
   }}
 }
 
-// Render all tab titles, but instantiate only the selected panel.
-export function hostTabs() {
-  const Tab = {inheritAttrs:false, setup(_, {attrs, slots}) {
+// Keep all titles. By default only the selected panel is mounted.
+export function hostTabs({activeByTab=false} = {}) {
+  const Tab = {inheritAttrs:false, emits:activeByTab ? ['click'] : [], setup(_, {attrs, slots}) {
     return () => h('host-tab', attrs, [
       h('host-title', {}, slots.title?.() ?? String(attrs.title ?? '')),
-      ...(attrs.selected ? slots.default?.() ?? [] : [])
+      ...(activeByTab
+        ? attrs.selected || attrs.lazy === false
+          ? [h('host-panel', {shown:attrs.selected}, slots.default?.() ?? [])] : []
+        : attrs.selected ? slots.default?.() ?? [] : [])
     ])
   }}
   const Tabs = {inheritAttrs:false, emits:['input','update:modelValue'], setup(_, {attrs, slots, emit}) {
@@ -71,10 +74,12 @@ export function hostTabs() {
       const enabled = index => Number.isInteger(index) && index >= 0 && index < list.length &&
         ![true,''].includes(list[index].props?.disabled)
       const model = 'modelValue' in attrs, controlled = model || 'value' in attrs
-      const value = model ? attrs.modelValue : controlled ? attrs.value :
+      const value = activeByTab ? list.findIndex(t => [true,''].includes(t.props?.active)) :
+        model ? attrs.modelValue : controlled ? attrs.value :
         enabled(local.value) ? local.value : list.findIndex((_,i) => enabled(i))
       function onSelect(index) {
         if (generation !== current || index === value || !enabled(index)) return
+        if (activeByTab) return list[index].props?.onClick?.()
         if (!controlled) local.value = index
         emit(model ? 'update:modelValue' : 'input', index)
       }

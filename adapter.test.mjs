@@ -558,3 +558,42 @@ console.log('PASS per-component query factories, reactive variables and stale re
  assert.deepEqual(published,[[1,2],[1,2,3,4],[1,2,3,4,5],[6,7],[8],[9,10]])
  console.log('PASS cursor continuation, named client, merge, coalescing, stale filter, refresh, event, cleanup')
 }
+
+{
+ const {hostTabs}=await import('./adapter.js')
+ const {Tabs,Tab}=hostTabs({activeByTab:true})
+ const selected=ref('B'),visited=ref(new Set(['B'])),live=[],clicks=[]
+ const Pane={props:['label'],mounted(){live.push(this.label)},beforeUnmount(){live.splice(live.indexOf(this.label),1)},
+  render(){return h('text',{},'pane '+this.label)}}
+ const items=ref(['A','B','C','D'])
+ const tree=createTreeApp({render(){return h(Tabs,{},()=>items.value.map(name=>h(Tab,{
+  key:name,title:name,active:selected.value===name,lazy:name==='C'||!visited.value.has(name),disabled:name==='D',
+  onClick(){clicks.push(name);visited.value.add(name);selected.value=name}
+ },()=>h(Pane,{label:name}))))}})
+ const vm=tree.mount()
+ await tree.applied()
+ assert.equal(vm.$el.props.value,1)
+ assert.deepEqual(live,['B'])
+ const stale=vm.$el.props.onSelect
+ stale(3)
+ stale(1)
+ stale(0)
+ await tree.applied()
+ assert.deepEqual(live,['B','A'])
+ assert.equal(readText(vm.$el),'A pane A B C D')
+ stale(2)
+ vm.$el.props.onSelect(2)
+ await tree.applied()
+ assert.deepEqual(live,['B','A','C'])
+ items.value=['C','B','A','D']
+ await tree.applied()
+ assert.equal(vm.$el.props.value,0)
+ assert.equal(readText(vm.$el),'C pane C B A D')
+ vm.$el.props.onSelect(1)
+ await tree.applied()
+ assert.deepEqual(live,['B','A'])
+ assert.deepEqual(clicks,['A','C','B'])
+ tree.unmount()
+ assert.deepEqual(live,[])
+ console.log('PASS per-tab active state, keyed retained content and lazy disposal')
+}

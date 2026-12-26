@@ -248,6 +248,13 @@ await buildApplication('entry.js', 'out/app.js', {
 отключённые вкладки и вызовы из устаревшей сцены игнорируются.
 Слот `toolbar-end` выводится после вкладок.
 
+В режиме `hostTabs({activeByTab:true})` задавайте одной вкладке `:active="true"`
+и переключайте выбор через её `@click` без аргументов. Этот режим заменяет
+управление индексом. Для сохранения локального состояния передайте
+`:lazy="false"` уже открытым вкладкам. Их содержимое остаётся в `host-panel`
+с `shown=false`, и `visibleNodes` исключает его до повторного открытия.
+Остальные неактивные панели размонтируются.
+
 `hostListbox()` из `vue-nona-compat/adapter` связывает `items` с полями
 `value` и `disabled` с моделью Vue или с парой `selected` и `@select`.
 В проекции читайте `host-listbox.props.selectedValues`. Для одного варианта
