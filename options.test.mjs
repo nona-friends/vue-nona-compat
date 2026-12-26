@@ -125,3 +125,29 @@ for(const value of ['type="file"','type="checkbox"',':type="kind"',':value="othe
   assert.throws(()=>compileOptions(textTemplate.replace('type="text"',value),'Field.vue',textProfile),/Field.vue.*input/)
 }
 console.log('PASS explicit logical text input model, standalone updates and unsafe type rejection')
+
+const sample='<template><n-search v-model.trim="term" v-model:limit.number="size"/></template>'
+const models=nativeProfile({componentModelModifiers:true,elements:['input'],textInputModel:true})
+assert.throws(()=>compileOptions(sample,'Strict.vue'),/Strict.vue line 1.*trim/)
+for(const bad of ['<n-search v-model.lazy="term" />','<input v-model.trim="term"/>',
+  '<n-search @click.trim="run"/>','<n-search v-model.trim.unknown="term"/>']){
+  assert.throws(()=>compileOptions('<template>\n'+bad+'</template>','Invalid.vue',models),/Invalid.vue line 2/)
+}
+const transformed=compileOptions(sample,'Search.vue',models)
+const search=(await import('data:text/javascript,'+encodeURIComponent(
+  transformed.replaceAll('"vue"',JSON.stringify(import.meta.resolve('@vue/runtime-core')))))).default
+const componentRoot=createTreeApp({...search,data:()=>({term:'',size:0}),components:{
+  'n-search':{props:['modelValue','limit'],emits:['update:modelValue','update:limit'],render(){
+    return h('field',{change:s=>this.$emit('update:modelValue',s),limit:s=>this.$emit('update:limit',s)})
+  }}
+}})
+const searchVM=componentRoot.mount()
+searchVM.$el.props.change('  чай  ')
+searchVM.$el.props.limit('12')
+await componentRoot.applied()
+assert.equal(searchVM.term,'чай')
+assert.equal(searchVM.size,12)
+searchVM.$el.props.limit('many')
+assert.equal(searchVM.size,'many')
+componentRoot.unmount()
+console.log('PASS opt-in component model trim and number via Vue emits')

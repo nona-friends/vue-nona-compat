@@ -5,7 +5,8 @@ import { readFile } from 'node:fs/promises'
 // In a native host there is no browser default action or bubbling.
 // Accept those modifiers only if an adapter explicitly requests that policy.
 export function nativeProfile({elements=[], attributes={}, ignore=[], nativeEvents=false,
-  modifiers=[], styles, legacyForKeys=false, keyEvents=false, renderScript=false, textInputModel=false} = {}) {
+  modifiers=[], styles, legacyForKeys=false, keyEvents=false, renderScript=false, textInputModel=false,
+  componentModelModifiers=false} = {}) {
   const bindings = { show:'shown', ...attributes }
   const directiveTransforms = {}
   for (const [name, key] of Object.entries(bindings)) {
@@ -28,7 +29,8 @@ export function nativeProfile({elements=[], attributes={}, ignore=[], nativeEven
     p.modifiers.every(m=>['ctrl','shift','meta','alt','exact','enter','esc','up','down',
       'left','right','space','tab','delete'].includes(m.content))
   return {
-    elements, styles, directiveTransforms, directives:Object.keys(directiveTransforms), inertGuard, legacyForKeys, keyGuard, renderScript, textInputModel,
+    elements, styles, directiveTransforms, directives:Object.keys(directiveTransforms), inertGuard,
+    legacyForKeys, keyGuard, renderScript, textInputModel, componentModelModifiers,
     modifiers:[...modifiers,...(nativeEvents ? ['stop','prevent','self'] : [])],
     transforms:[node => {
       if (!nativeEvents || node.type!==1) return
@@ -94,6 +96,9 @@ export function compileOptions(source, filename, profile = {}) {
       for(const p of n.props){
         if(p.type===7 && profile.keyGuard?.(p)) { usesKeys=true; continue }
         if(p.type===7 && profile.inertGuard?.(p)) continue
+        // Keep Vue's generated modelModifiers and runtime emit semantics on components.
+        if(profile.componentModelModifiers && n.tagType===1 && p.type===7 && p.name==='model' &&
+            p.modifiers.every(m=>m.content==='trim' || m.content==='number')) continue
         if(p.type===7 && (!['on','if','else','else-if','model','for','bind','slot','once',...profile.directives||[]].includes(p.name)
            || p.modifiers.some(m=>!profile.modifiers?.includes(m.content)))) reject(p,p.loc.source)
         if(['innerHTML','outerHTML'].includes(p.arg?.content||p.name)) reject(p,p.loc.source)

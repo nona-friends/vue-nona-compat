@@ -204,6 +204,13 @@ await buildApplication('entry.js', 'out/app.js', {
 динамический тип, явный value, привязки объектом и модификаторы модели
 в таком поле отклоняются.
 
+Для компонентов в Options SFC параметр `componentModelModifiers:true`
+в `nativeProfile` разрешает `v-model.trim` и `v-model:limit.number`.
+Компонент должен отправлять значение через `emit('update:modelValue', value)`
+или соответствующий именованный `emit('update:limit', value)`. При таком
+вызове Vue применяет модификаторы. Прямой вызов функции из атрибутов
+обходит эту обработку. Профиль не меняет правила для логического `input`.
+
 Для доверенных компонентов с написанной вручную render-функцией можно
 включить `nativeProfile({ renderScript: true })`. Компилятор передаёт
 сборщику содержимое встроенного `<script>` без шаблона. JavaScript
