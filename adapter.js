@@ -275,7 +275,7 @@ export function bindQueries(vm, client, specs) {
     const params = () => {
       if (evaluate(option.skip)) return null
       const args = {query:evaluate(option.query), variables:evaluate(option.variables) || {}}
-      for (const name of ['errorPolicy', 'fetchPolicy', 'context']) {
+      for (const name of ['errorPolicy', 'fetchPolicy', 'context', 'client']) {
         if (Object.hasOwn(option, name)) args[name] = evaluate(option[name])
       }
       return args
@@ -283,8 +283,9 @@ export function bindQueries(vm, client, specs) {
     let version = 0
     let stopped = false
     const ready = shallowRef(0)
-    let previous, activeQuery, hasResult = false
+    let previous, activeQuery, continuation, hasResult = false
     function publish(result) {
+      continuation = undefined
       previous = result.data
       if (!option.manual) vm[key] = option.update ? option.update.call(vm, result.data) : result.data[key]
       option.result?.call(vm, result)
@@ -312,6 +313,39 @@ export function bindQueries(vm, client, specs) {
       }
       return execute(args)
     }
+    // One continuation per published result. A refresh or live update supersedes it.
+    function fetchMore({variables, query, updateQuery} = {}) {
+      if (stopped || !ready.value) return Promise.resolve()
+      if (continuation) return continuation.promise
+      if (!updateQuery && !client.mergePage) {
+        return Promise.reject(TypeError('Expected updateQuery or a transport mergePage hook'))
+      }
+      const args = {...activeQuery, query:query ?? activeQuery.query,
+        variables:{...activeQuery.variables,...variables}}
+      const request = continuation = {}
+      request.promise = (async () => {
+        let publishing = false
+        try {
+          const result = await client.query(args)
+          if (request !== continuation) return
+          const info = {fetchMoreResult:result.data, variables:args.variables}
+          const data = updateQuery ? updateQuery.call(vm, previous, info)
+            : client.mergePage(previous, {...info, query:activeQuery.query, queryVariables:activeQuery.variables})
+          if (request === continuation && data !== undefined) {
+            publishing = true
+            publish({...result,data})
+          }
+          return result
+        } catch (error) {
+          if (!publishing && request !== continuation) return
+          if (!option.error) throw error
+          option.error.call(vm, error)
+        } finally {
+          if (request === continuation) continuation = undefined
+        }
+      })()
+      return request.promise
+    }
     let detach, requestedInterval
     const interval = () => requestedInterval ?? evaluate(option.pollInterval) ?? 0
     function observe(args) {
@@ -336,7 +370,7 @@ export function bindQueries(vm, client, specs) {
       requestedInterval = ms
       observe(activeQuery)
     }
-    const handle = reactive({loading:false, refetch, subscribeToMore, startPolling, stopPolling:() => startPolling(0)})
+    const handle = reactive({loading:false, refetch, fetchMore, subscribeToMore, startPolling, stopPolling:() => startPolling(0)})
     function loading(value) {
       if (handle.loading === value) return
       handle.loading = value
@@ -345,6 +379,7 @@ export function bindQueries(vm, client, specs) {
     async function execute(args, keepObservation = false) {
       if (stopped) return
       const ticket = ++version
+      continuation = undefined
       ready.value = 0
       activeQuery = args
       previous = undefined
@@ -383,6 +418,7 @@ export function bindQueries(vm, client, specs) {
     }, { immediate:true, deep:true })
     cleanup.add(() => {
       stopped = true
+      continuation = undefined
       detach?.()
       detach = undefined
       ready.value = 0
@@ -414,6 +450,9 @@ export function installQueries(app, transport) {
         this.$apollo.observe = (args,refresh) => transport.observe(args,refresh)
       }
       if (typeof transport.mutate === 'function') this.$apollo.mutate = args => transport.mutate(args)
+      if (typeof transport.mergePage === 'function') {
+        this.$apollo.mergePage = (data,info) => transport.mergePage(data,info)
+      }
       if (typeof transport.subscribe === 'function') this.$apollo.subscribe = args => transport.subscribe(args)
       if (typeof transport.mergeSubscription === 'function') {
         this.$apollo.mergeSubscription = (data,info) => transport.mergeSubscription(data,info)

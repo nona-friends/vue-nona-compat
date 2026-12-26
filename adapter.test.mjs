@@ -483,3 +483,78 @@ console.log('PASS per-component query factories, reactive variables and stale re
  empty.unmount()
  console.log('PASS listbox null vs absent, zero, false, multiple, stale callbacks and disabled options')
 }
+
+{
+ const filter=ref('a'),pages=[],published=[],errors=[]
+ let notify
+ const transport={
+  query:args=>new Promise((resolve,reject)=>pages.push({args,resolve,reject})),
+  subscribe:()=>({subscribe:({next})=>{notify=next;return {unsubscribe(){}}}}),
+  mergePage:(prev,{fetchMoreResult,variables,query})=>{
+   assert.equal(query,'items')
+   assert.equal(variables.cursor,2)
+   return {rows:[...prev.rows,...fetchMoreResult.rows]}
+  }
+ }
+ const tree=createTreeApp({
+  data:()=>({rows:[]}),
+  apollo:{rows:{query:'items',client:'records',variables:()=>({category:filter.value,limit:2}),
+   result:({data})=>published.push(data.rows),error:e=>errors.push(e.message),
+   subscribeToMore:{document:'live',updateQuery:(_,info)=>info.subscriptionData.data}}},
+  render(){return h('text',{},this.rows.join(','))}
+ },{configure:app=>installQueries(app,transport)})
+ const vm=tree.mount(),handle=vm.$apollo.queries.rows
+ const answer=(i,...rows)=>pages[i].resolve({data:{rows}})
+ answer(0,1,2)
+ await tree.applied()
+ assert.equal(typeof handle.fetchMore,'function')
+ const more=()=>handle.fetchMore({variables:{cursor:2}})
+ const first=more()
+ const again=more()
+ assert.equal(pages.length,2)
+ assert.deepEqual(pages[1].args,{query:'items',client:'records',variables:{category:'a',limit:2,cursor:2}})
+ assert.equal(handle.loading,false)
+ answer(1,3,4)
+ await Promise.all([first,again])
+ assert.deepEqual(vm.rows,[1,2,3,4])
+ const extra=handle.fetchMore({variables:{cursor:4},query:'next',
+  updateQuery:(prev,{fetchMoreResult,variables})=>{
+   assert.equal(variables.category,'a')
+   return {rows:prev.rows.concat(fetchMoreResult.rows)}
+  }})
+ assert.equal(pages[2].args.query,'next')
+ answer(2,5)
+ await extra
+ assert.deepEqual(vm.rows,[1,2,3,4,5])
+ const stale=more()
+ filter.value='b'
+ await nextTick()
+ answer(4,6,7)
+ await nextTick()
+ answer(3,99)
+ await stale
+ assert.deepEqual(vm.rows,[6,7])
+ const racing=more()
+ notify({data:{rows:[8]}})
+ answer(5,99)
+ await racing
+ const failed=more()
+ pages[6].reject(Error('retry'))
+ await failed
+ assert.deepEqual(errors,['retry'])
+ const superseded=more()
+ const refreshed=handle.refetch({limit:4})
+ answer(8,9,10)
+ await refreshed
+ answer(7,99)
+ await superseded
+ const late=more()
+ assert.equal(pages[9].args.variables.limit,4)
+ tree.unmount()
+ answer(9,99)
+ await late
+ await more()
+ assert.equal(pages.length,10)
+ assert.deepEqual(published,[[1,2],[1,2,3,4],[1,2,3,4,5],[6,7],[8],[9,10]])
+ console.log('PASS cursor continuation, named client, merge, coalescing, stale filter, refresh, event, cleanup')
+}
