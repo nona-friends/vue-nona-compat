@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict'
+import { h, ref, nextTick } from '@vue/runtime-core'
+import { createTreeApp } from './tree-app.js'
+import { installQueries } from './adapter.js'
+
+const id=ref(1), hidden=ref(false), paused=ref(false), room=ref('a')
+const pending=[], streams=[], seen=[], errors=[], commands=[]
+const client={
+ query({variables}){return new Promise(resolve=>pending.push(n=>resolve({data:{total:n,id:variables.id}})))},
+ mutate(args){assert.equal(this,client);commands.push(args);return Promise.resolve('ok')},
+ subscribe(args){
+  assert.equal(this,client)
+  return {subscribe(observer){
+   const stream={args,...observer,closed:0}
+   streams.push(stream)
+   const close=()=>{stream.closed++}
+   return args.query==='notifications'?close:{unsubscribe:close}
+  }}
+ }
+}
+const tree=createTreeApp({
+ data:()=>({count:0}),
+ apollo:{
+  count:{query:'totals',variables(){return {id:id.value}},skip:()=>hidden.value,
+   update:data=>data.total,result({data}){seen.push(data.total)},
+   subscribeToMore:[
+    {document:'adds',variables(){return {room:room.value}},skip:()=>paused.value,
+     updateQuery(previous,{subscriptionData,variables}){
+      assert.equal(this.count,previous.total)
+      assert.equal(variables.room,room.value)
+      if(subscriptionData.data.delta)return {...previous,total:previous.total+subscriptionData.data.delta}
+     },onError:e=>errors.push(e.message)},
+    {document:'clear',updateQuery:old=>({...old,total:0})}
+   ]},
+  $subscribe:{notes:{query:'notifications',skip:()=>hidden.value,
+   context(){return {tag:'view'}},result(event){seen.push(event.data.message)}}}
+ },
+ render(){return h('text',null,String(this.count))}
+},{configure(app){app.use(installQueries,client)}})
+const vm=tree.mount()
+const active=()=>streams.filter(s=>!s.closed).map(s=>s.args.query).sort()
+const last=name=>streams.filter(s=>s.args.query===name).at(-1)
+const flush=async()=>{await nextTick();await nextTick()}
+assert.deepEqual(active(),['notifications'])
+assert.equal(pending.length,1)
+assert.deepEqual(last('notifications').args.context,{tag:'view'})
+assert.equal(await vm.$apollo.mutate({mutation:'save'}),'ok')
+assert.deepEqual(commands,[{mutation:'save'}])
+pending[0](2);await flush()
+assert.deepEqual(active(),['adds','clear','notifications'])
+const first=last('adds')
+first.next({data:{delta:1}})
+first.next({data:{delta:2}})
+first.next({data:{delta:0}})
+last('notifications').next({data:{message:'ok'}})
+assert.deepEqual(seen,[2,3,5,'ok'])
+assert.equal(vm.count,5)
+room.value='b';await flush()
+first.next({data:{delta:50}})
+assert.equal(first.closed,1)
+last('adds').error(Error('offline'))
+assert.deepEqual(errors,['offline'])
+paused.value=true;await flush()
+assert.deepEqual(active(),['clear','notifications'])
+last('clear').next({data:{}})
+assert.equal(vm.count,0)
+paused.value=false;await flush()
+const stale=last('adds')
+id.value=2;await flush()
+assert.deepEqual(active(),['notifications'])
+pending[1](9);await flush()
+stale.next({data:{delta:50}})
+assert.equal(vm.count,9)
+const refresh=vm.$apollo.queries.count.refetch()
+await flush()
+assert.deepEqual(active(),['notifications'])
+pending[2](10);await refresh;await flush()
+assert.equal(vm.count,10)
+hidden.value=true;await flush()
+assert.deepEqual(active(),[])
+hidden.value=false;await flush()
+pending[3](11);await flush()
+assert.deepEqual(active(),['adds','clear','notifications'])
+tree.unmount()
+last('adds').next({data:{delta:4}})
+last('notifications').next({data:{message:'late'}})
+assert.equal(vm.count,11)
+assert.equal(seen.at(-1),11)
+assert.ok(streams.every(s=>s.closed===1))
+console.log('PASS subscription updates, conditional streams, refresh, invalidation, mutation forwarding and unmount')

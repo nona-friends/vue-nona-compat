@@ -268,7 +268,38 @@ manual, result, error и watchLoading. Реактивные параметры �
 доступны loading и refetch. Отмена сетевого транспорта, политики fetch
 и полная совместимость с Apollo не реализованы.
 
-Проверки запускаются командами `node adapter.test.mjs`,
+Если транспорт предоставляет `mutate` или `subscribe`, одноимённые методы
+`this.$apollo` делегируют ему прямые вызовы. Прямую подписку закрывает
+приложение. Для автоматической очистки задайте `apollo.$subscribe` как
+словарь с полями `query`, `variables`, `context`, `skip`, `result`, `error`
+или добавьте к конкретному запросу `subscribeToMore` (объект либо массив).
+
+```js
+const apollo = {
+  count: {
+    query: 'totals',
+    subscribeToMore: {
+      document: 'changes',
+      variables() { return { id: this.id } },
+      updateQuery(previous, { subscriptionData }) {
+        return { ...previous, count: previous.count + subscriptionData.data.delta }
+      }
+    }
+  }
+}
+```
+
+Транспорт возвращает из `subscribe({query, variables, context})` объект
+с методом `subscribe({next, error})`, тот возвращает функцию очистки или
+объект с `unsubscribe()`. Привязка к запросу запускается после ответа.
+`updateQuery` получает исходные данные до `update`. Верните новый объект
+для обновления поля, прежнюю ссылку или `undefined` для пропуска.
+Ошибки потока обрабатывает `onError` или `error`. Адаптер освобождает
+подписки при смене параметров, пропуске и размонтировании. Повторный
+запрос временно отключает связанный поток. Восстановление пропущенных
+событий и объединение записей по идентификатору остаются за транспортом.
+
+Проверки запускаются командами `node adapter.test.mjs`, `node subscriptions.test.mjs`,
 `node documents.test.mjs` и `node options.test.mjs`.
 
 ## Диспетчер заявок

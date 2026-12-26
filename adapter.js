@@ -50,9 +50,53 @@ export function projectComponent(component, { rootProps, configure, render, onCo
 export function bindQueries(vm, client, specs) {
   const cleanup = []
   const queries = client.queries || (client.queries = {})
+  const evaluate = f => typeof f === 'function' ? f.call(vm) : f
+  function listen(spec, ready, deliver, fallback) {
+    if (!client.subscribe) return
+    const params = () => {
+      const generation = ready()
+      if (!generation || evaluate(spec.skip)) return null
+      const args = {query:evaluate(spec.document ?? spec.query), variables:evaluate(spec.variables) || {}}
+      if (Object.hasOwn(spec,'context')) args.context = evaluate(spec.context)
+      return { generation, args }
+    }
+    cleanup.push(vm.$watch(params, (current, _, onCleanup) => {
+      if (!current) return
+      const { generation, args } = current
+      let live = true, subscription
+      const valid = () => live && generation === ready()
+      const error = reason => {
+        if (!valid()) return
+        const handler = spec.onError || spec.error || fallback
+        if (!handler) throw reason
+        handler.call(vm, reason)
+      }
+      const close = () => {
+        if (typeof subscription === 'function') subscription()
+        else subscription?.unsubscribe()
+      }
+      onCleanup(() => { live = false; close() })
+      try {
+        subscription = client.subscribe(args).subscribe({
+          next(event) {
+            if (!valid()) return
+            try { deliver(event, args.variables) }
+            catch (reason) { error(reason) }
+          },
+          error
+        })
+        if (!live) close()
+      } catch (reason) { error(reason) }
+    }, {immediate:true, deep:true}))
+  }
   for (const key of Object.keys(specs)) {
     const option = specs[key]
-    const evaluate = f => typeof f === 'function' ? f.call(vm) : f
+    if (key === '$subscribe') {
+      for (const spec of Object.values(option)) {
+        listen(spec, () => true, event => spec.result?.call(vm, event))
+      }
+      continue
+    }
     const params = () => {
       if (evaluate(option.skip)) return null
       const args = {query:evaluate(option.query), variables:evaluate(option.variables) || {}}
@@ -63,6 +107,21 @@ export function bindQueries(vm, client, specs) {
     }
     let version = 0
     let stopped = false
+    const ready = shallowRef(0)
+    let previous
+    function publish(result) {
+      previous = result.data
+      if (!option.manual) vm[key] = option.update ? option.update.call(vm, result.data) : result.data[key]
+      option.result?.call(vm, result)
+    }
+    if (option.subscribeToMore) {
+      for (const spec of [].concat(option.subscribeToMore)) {
+        listen(spec, () => ready.value, (subscriptionData, variables) => {
+          const data = spec.updateQuery?.call(vm, previous, { subscriptionData, variables })
+          if (data !== undefined && data !== previous) publish({data})
+        }, option.error)
+      }
+    }
     const handle = reactive({loading:false, refetch:() => execute(params())})
     function loading(value) {
       if (handle.loading === value) return
@@ -72,13 +131,15 @@ export function bindQueries(vm, client, specs) {
     async function execute(args) {
       if (stopped) return
       const ticket = ++version
+      ready.value = 0
+      previous = undefined
       loading(Boolean(args))
       if (!args) return
       try {
         const result = await client.query(args)
         if (ticket !== version) return
-        if (!option.manual) vm[key] = option.update ? option.update.call(vm, result.data) : result.data[key]
-        option.result?.call(vm, result)
+        publish(result)
+        if (ticket === version) ready.value = ticket
         return result
       } catch (error) {
         if (ticket !== version) return
@@ -92,6 +153,8 @@ export function bindQueries(vm, client, specs) {
     const unwatch = vm.$watch(params, execute, { immediate:true, deep:true })
     cleanup.push(() => {
       stopped = true
+      ready.value = 0
+      previous = undefined
       version++
       unwatch()
       loading(false)
@@ -112,6 +175,8 @@ export function installQueries(app, transport) {
   app.mixin({
     beforeCreate() {
       this.$apollo = { queries: Object.create(null), query: args => transport.query(args) }
+      if (typeof transport.mutate === 'function') this.$apollo.mutate = args => transport.mutate(args)
+      if (typeof transport.subscribe === 'function') this.$apollo.subscribe = args => transport.subscribe(args)
     },
     created() {
       const specs = this.$options.apollo
