@@ -197,5 +197,26 @@ assert.equal(instances[1].row,'new')
 siblings.unmount()
 assert.deepEqual(Object.keys(b.queries),[])
 assert.equal(source.queries,undefined)
+const { valueModel } = await import('./adapter.js')
+const choice = ref(''), recorded = []
+const field = valueModel({
+ props:['value'],emits:['input'],
+ render(){return h('action',{onClick:()=>this.$emit('input',this.value+'x')},this.$slots.default({current:this.value}))}
+})
+const form=createTreeApp({render(){
+ return h(field,{modelValue:choice.value,onInput:v=>recorded.push(v),'onUpdate:modelValue':v=>choice.value=v},
+  {default:({current})=>current+'!'})
+}})
+const formVM=form.mount()
+assert.equal(readText(formVM.$el),'!')
+formVM.$el.props.onClick()
+await form.applied()
+assert.equal(readText(formVM.$el),'x!')
+choice.value='updated'
+await form.applied()
+assert.equal(readText(formVM.$el),'updated!')
+assert.deepEqual(recorded,['x'])
+form.unmount()
+console.log('PASS value/input bridge, slot forwarding and silent model updates')
 console.log('PASS independent query scopes, mixin options, imperative query, refresh and disposal')
 console.log('PASS projected slots, visibility, events, query skip, stale result and disposal')

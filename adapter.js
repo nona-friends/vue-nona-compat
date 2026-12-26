@@ -1,5 +1,16 @@
-import { h, onUnmounted, reactive, shallowRef, triggerRef } from '@vue/runtime-core'
+import { h, mergeProps, onUnmounted, reactive, shallowRef, triggerRef } from '@vue/runtime-core'
 import { createTreeApp } from './tree-app.js'
+
+// Bridge an individual value/input component without changing model semantics globally.
+export function valueModel(component) {
+  return {
+    inheritAttrs:false, props:['modelValue'], emits:['update:modelValue'],
+    setup(props, {attrs, emit, slots}) {
+      const onInput = value => emit('update:modelValue', value)
+      return () => h(component, mergeProps(attrs, {value:props.modelValue, onInput}), slots)
+    }
+  }
+}
 
 // Limited bridge for trusted render(h, {props}) modules with flat vnode data.
 export function functionalRender(component) {
