@@ -93,10 +93,13 @@ export function hostTabs({activeByTab=false} = {}) {
 }
 
 // Preserve an explicit null option before the renderer removes null-valued props.
-export function hostListbox() {
-  return {inheritAttrs:false, emits:['select','update:modelValue'], setup(_, {attrs, slots, emit}) {
-    let generation = 0
-    onScopeDispose(() => { generation++ })
+export function hostListbox({notifySelect=false} = {}) {
+  return {inheritAttrs:false, emits:['select','update:modelValue','shown'], setup(_, {attrs, slots, emit, expose}) {
+    let generation = 0, disposed = false
+    const disabled = () => disposed || attrs.disabled === true || attrs.disabled === ''
+    const open = () => { if (!disabled()) emit('shown') }
+    expose({open})
+    onScopeDispose(() => { disposed = true; generation++ })
     return () => {
       const current = ++generation
       const {items, multiple} = attrs
@@ -108,14 +111,16 @@ export function hostListbox() {
       function onChoose(index) {
         if (generation !== current || !Number.isInteger(index) || index < 0 || index >= items.length) return
         const item = items[index]
-        if (!item || item.disabled || attrs.disabled === true || attrs.disabled === '') return
+        if (!item || item.disabled || disabled()) return
         const chosen = item.value
         const active = selectedValues.includes(chosen)
         if (chosen === undefined || (!multi && active)) return
         const next = !multi ? chosen : active ? selectedValues.filter(v=>v!==chosen) : [...selectedValues,chosen]
         emit(model ? 'update:modelValue' : 'select', next)
+        if (notifySelect && model && !disposed) emit('select', next)
       }
-      return h('host-listbox', {...attrs, selectedValues, onChoose}, [
+      return h('host-listbox', {...attrs, selectedValues, onChoose,
+        onShown:() => { if (current === generation) open() }}, [
         ...(slots.default?.() ?? []),
         ...(slots.footer ? [h('footer',{},slots.footer())] : [])
       ])
