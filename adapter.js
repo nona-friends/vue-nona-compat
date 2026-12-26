@@ -51,7 +51,17 @@ export function hostTable({rowKey=item=>item.id} = {}) {
     const expanded = new WeakMap()
     return () => {
       const fields = attrs.fields.map(f => typeof f === 'string' ? {key:f} : f)
-      return h('host-table', {fields}, attrs.items.map((item,index) => {
+      const props = {fields}
+      if (attrs.onSortChanged) {
+        const sortBy = attrs.sortBy ?? attrs['sort-by']
+        const sortDesc = Boolean(attrs.sortDesc ?? attrs['sort-desc'])
+        Object.assign(props, {sortBy, sortDesc, onSort(key) {
+          if (fields.some(f => f.key===key && f.sortable)) {
+            attrs.onSortChanged({sortBy:key, sortDesc:key===sortBy && !sortDesc})
+          }
+        }})
+      }
+      return h('host-table', props, attrs.items.map((item,index) => {
         const key = rowKey(item,index)
         if (key == null) throw Error('Missing table row key at '+index)
         let details
@@ -141,7 +151,7 @@ export function bindQueries(vm, client, specs) {
         subscription = client.subscribe(args).subscribe({
           next(event) {
             if (!valid()) return
-            try { deliver(event, args.variables) }
+            try { deliver(event, args.variables, args.query) }
             catch (reason) { error(reason) }
           },
           error
@@ -172,7 +182,7 @@ export function bindQueries(vm, client, specs) {
     let version = 0
     let stopped = false
     const ready = shallowRef(0)
-    let previous
+    let previous, activeQuery
     function publish(result) {
       previous = result.data
       if (!option.manual) vm[key] = option.update ? option.update.call(vm, result.data) : result.data[key]
@@ -180,8 +190,11 @@ export function bindQueries(vm, client, specs) {
     }
     function subscribeToMore(spec) {
       if (stopped) return () => {}
-      return listen(spec, () => ready.value, (subscriptionData, variables) => {
-        const data = spec.updateQuery?.call(vm, previous, { subscriptionData, variables })
+      return listen(spec, () => ready.value, (subscriptionData, variables, subscription) => {
+        const data = spec.updateQuery
+          ? spec.updateQuery.call(vm, previous, { subscriptionData, variables })
+          : client.mergeSubscription?.(previous, {subscriptionData, variables, subscription,
+            query:activeQuery.query, queryVariables:activeQuery.variables})
         if (data !== undefined && data !== previous) publish({data})
       }, option.error)
     }
@@ -208,6 +221,7 @@ export function bindQueries(vm, client, specs) {
       if (stopped) return
       const ticket = ++version
       ready.value = 0
+      activeQuery = args
       previous = undefined
       loading(Boolean(args))
       if (!args) return
@@ -233,6 +247,7 @@ export function bindQueries(vm, client, specs) {
     cleanup.add(() => {
       stopped = true
       ready.value = 0
+      activeQuery = undefined
       previous = undefined
       version++
       unwatch()
@@ -259,6 +274,9 @@ export function installQueries(app, transport) {
       this.$apollo = { queries: Object.create(null), query: args => transport.query(args) }
       if (typeof transport.mutate === 'function') this.$apollo.mutate = args => transport.mutate(args)
       if (typeof transport.subscribe === 'function') this.$apollo.subscribe = args => transport.subscribe(args)
+      if (typeof transport.mergeSubscription === 'function') {
+        this.$apollo.mergeSubscription = (data,info) => transport.mergeSubscription(data,info)
+      }
     },
     created() {
       const specs = this.$options.apollo

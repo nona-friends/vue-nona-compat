@@ -1,11 +1,11 @@
 import { parse, compileTemplate, rewriteDefault } from '@vue/compiler-sfc'
-import { parse as parseTemplate } from '@vue/compiler-dom'
+import { parse as parseTemplate, transformModel, DOMDirectiveTransforms } from '@vue/compiler-dom'
 import { readFile } from 'node:fs/promises'
 
 // In a native host there is no browser default action or bubbling.
 // Accept those modifiers only if an adapter explicitly requests that policy.
 export function nativeProfile({elements=[], attributes={}, ignore=[], nativeEvents=false,
-  modifiers=[], styles, legacyForKeys=false, keyEvents=false, renderScript=false} = {}) {
+  modifiers=[], styles, legacyForKeys=false, keyEvents=false, renderScript=false, textInputModel=false} = {}) {
   const bindings = { show:'shown', ...attributes }
   const directiveTransforms = {}
   for (const [name, key] of Object.entries(bindings)) {
@@ -15,6 +15,10 @@ export function nativeProfile({elements=[], attributes={}, ignore=[], nativeEven
       key:{ type:4, isStatic:true, content:key, constType:3, loc:d.loc },value:d.exp}]})
   }
   for (const name of ignore) directiveTransforms[name] = () => ({props:[]})
+  if (textInputModel) {
+    directiveTransforms.model = (dir,node,context) => node.tag==='input'
+      ? transformModel(dir,node,context) : DOMDirectiveTransforms.model(dir,node,context)
+  }
   // With no handler, guarding the browser default action has no native effect.
   const inertGuard = p => nativeEvents && p.name==='on' && !p.exp &&
     p.modifiers.some(m=>m.content==='prevent') &&
@@ -24,7 +28,7 @@ export function nativeProfile({elements=[], attributes={}, ignore=[], nativeEven
     p.modifiers.every(m=>['ctrl','shift','meta','alt','exact','enter','esc','up','down',
       'left','right','space','tab','delete'].includes(m.content))
   return {
-    elements, styles, directiveTransforms, directives:Object.keys(directiveTransforms), inertGuard, legacyForKeys, keyGuard, renderScript,
+    elements, styles, directiveTransforms, directives:Object.keys(directiveTransforms), inertGuard, legacyForKeys, keyGuard, renderScript, textInputModel,
     modifiers:[...modifiers,...(nativeEvents ? ['stop','prevent','self'] : [])],
     transforms:[node => {
       if (!nativeEvents || node.type!==1) return
@@ -77,6 +81,14 @@ export function compileOptions(source, filename, profile = {}) {
     if(n.type===1){
       const reject = (item, name) => fail('line '+(d.template.loc.start.line+item.loc.start.line-1)+' unsupported '+name)
       if(profile.legacyForKeys) normalizeKey(n,reject)
+      if (profile.textInputModel && n.tag==='input' && n.props.some(p=>p.type===7 && p.name==='model')) {
+        for (const p of n.props) {
+          const clash=p.type===6 ? p.name==='value' || (p.name==='type' && p.value?.content!=='text')
+            : (p.name==='model' && (p.arg || p.modifiers.length)) ||
+              (p.name==='bind' && (!p.arg?.isStatic || ['type','value','modelValue','model-value'].includes(p.arg.content)))
+          if (clash) reject(p,'text input '+p.loc.source)
+        }
+      }
       if ((n.tagType===0 || ['transition','transition-group','Transition','TransitionGroup'].includes(n.tag))
           && !tags.has(n.tag)) reject(n,n.tag)
       for(const p of n.props){

@@ -155,3 +155,40 @@ handle.subscribeToMore({document:'late'})
 await flush()
 assert.ok(channels.every(c=>c.closed===1))
 console.log('PASS refetch variable merging and imperative subscription lifetime')
+const feed=[],merged=[],failures=[]
+const views=createTreeApp({
+ data:()=>({records:[]}),apollo:{
+  records:{query:'rows',variables:{page:1},
+   error:e=>failures.push(e.message),
+   subscribeToMore:[{document:'patch',variables:{room:2}},{document:'local',updateQuery:()=>({records:[12]})}]}
+ },render(){return h('text',null,String(this.records[0]))}
+},{configure(app){app.use(installQueries,{
+ async query({variables}){return {data:{records:[variables.page]}}},
+ subscribe({query}){return {subscribe(o){feed.push({query,...o});return ()=>{}}}},
+ mergeSubscription(previous,{query,queryVariables,subscription,variables,subscriptionData}){
+  if(subscriptionData.data.fail)throw Error('bad patch')
+  merged.push([query,queryVariables.page,subscription,variables.room])
+  if(subscriptionData.data.skip)return previous
+  return {records:[previous.records[0]+subscriptionData.data.by]}
+ }
+})}})
+const rowVM=views.mount()
+await flush()
+const patch=feed.find(s=>s.query==='patch')
+patch.next({data:{by:3}})
+assert.equal(rowVM.records[0],4)
+patch.next({data:{skip:true}})
+assert.equal(rowVM.records[0],4)
+patch.next({data:{fail:true}})
+assert.deepEqual(failures,['bad patch'])
+feed.find(s=>s.query==='local').next({data:{}})
+assert.equal(rowVM.records[0],12)
+await rowVM.$apollo.queries.records.refetch({page:5})
+await flush()
+patch.next({data:{by:50}})
+feed.filter(s=>s.query==='patch').at(-1).next({data:{by:2}})
+assert.equal(rowVM.records[0],7)
+views.unmount()
+feed.filter(s=>s.query==='patch').at(-1).next({data:{by:9}})
+assert.deepEqual(merged,[['rows',1,'patch',2],['rows',1,'patch',2],['rows',5,'patch',2]])
+console.log('PASS transport subscription merge with the current query variables and explicit handler precedence')

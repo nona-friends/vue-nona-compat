@@ -101,3 +101,27 @@ assert.equal(controls.all('row')[0].props.align,'center')
 assert.equal(controls.all('button')[0].props.width,96)
 controls.close()
 console.log('PASS options SFC, named slot, rejection, commit, dispose')
+const textProfile=nativeProfile({elements:['input'],textInputModel:true})
+const textTemplate='<template><input type="text" v-model="term" @input="notify"/></template>'
+const code=compileOptions(textTemplate,'Term.vue',textProfile)
+assert.doesNotMatch(code,/vModelText|withDirectives|runtime-dom/)
+const compiled=await import('data:text/javascript,'+encodeURIComponent(
+  code.replaceAll('"vue"',JSON.stringify(import.meta.resolve('@vue/runtime-core')))))
+let count=0
+const editRoot=createTreeApp({...compiled.default,data:()=>({term:'one'}),methods:{notify(){count++}}})
+const editorVM=editRoot.mount()
+assert.equal(editorVM.$el.props.modelValue,'one')
+editorVM.$el.props['onUpdate:modelValue']('текст')
+editorVM.$el.props.onInput()
+await editRoot.applied()
+assert.equal(editorVM.term,'текст')
+editorVM.term='reset'
+await editRoot.applied()
+assert.equal(editorVM.$el.props.modelValue,'reset')
+assert.equal(count,1)
+editRoot.unmount()
+assert.throws(()=>compileOptions(textTemplate,'Strict.vue',nativeProfile({textInputModel:true})),/Strict.vue.*input/)
+for(const value of ['type="file"','type="checkbox"',':type="kind"',':value="other"','v-bind="attrs"']){
+  assert.throws(()=>compileOptions(textTemplate.replace('type="text"',value),'Field.vue',textProfile),/Field.vue.*input/)
+}
+console.log('PASS explicit logical text input model, standalone updates and unsafe type rejection')

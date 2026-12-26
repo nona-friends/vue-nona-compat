@@ -266,5 +266,22 @@ list.value=[{id:8,title:'Replacement',_showDetails:false}];await detailsTree.app
 assert.deepEqual(shown(),[])
 detailsTree.unmount()
 console.log('PASS row detail slots, independent expansion, immutable inputs and refreshed data')
+const sorts=[]
+const selection=ref({sortBy:'title',sortDesc:false})
+const sortable=createTreeApp({render(){
+ return h(Rows,{items:[{id:4}],fields:[{key:'title',sortable:true},{key:'rank',sortable:true},'id'],
+  'sort-by':selection.value.sortBy,'sort-desc':selection.value.sortDesc,
+  onSortChanged:s=>{sorts.push(s);selection.value=s}})
+}})
+const ordered=sortable.mount()
+for(const key of ['title','title','unknown','id','rank']){
+ ordered.$el.props.onSort(key)
+ await sortable.applied()
+}
+assert.deepEqual(sorts,[{sortBy:'title',sortDesc:true},{sortBy:'title',sortDesc:false},{sortBy:'rank',sortDesc:false}])
+assert.equal(ordered.$el.props.sortBy,'rank')
+assert.equal(ordered.$el.props.sortDesc,false)
+sortable.unmount()
+console.log('PASS controlled column sorting and rejection of unknown or fixed columns')
 console.log('PASS independent query scopes, mixin options, imperative query, refresh and disposal')
 console.log('PASS projected slots, visibility, events, query skip, stale result and disposal')
