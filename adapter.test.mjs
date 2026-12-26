@@ -442,3 +442,44 @@ console.log('PASS per-component query factories, reactive variables and stale re
  model.unmount()
  console.log('PASS lazy tab slots, keyed panes, controlled and local selection, stale input')
 }
+
+{
+ const {hostListbox}=await import('./adapter.js')
+ const List=hostListbox()
+ const items=[{value:null},{value:0},{value:false},{value:'fixed',disabled:true}]
+ const choice=ref(null),events=[]
+ const tree=createTreeApp({render(){return h(List,{
+   modelValue:choice.value,items,'onUpdate:modelValue':value=>{events.push(value);choice.value=value}
+ },{footer:()=>h('action',{},'More')})}})
+ const vm=tree.mount()
+ assert.deepEqual(vm.$el.props.selectedValues,[null])
+ assert.equal(readText(vm.$el),'More')
+ const stale=vm.$el.props.onChoose
+ for(const index of [0,4,-1,0.5,'1',3,1])stale(index)
+ await tree.applied()
+ assert.deepEqual(vm.$el.props.selectedValues,[0])
+ stale(2)
+ vm.$el.props.onChoose(0)
+ await tree.applied()
+ assert.deepEqual(events,[0,null])
+ assert.deepEqual(vm.$el.props.selectedValues,[null])
+ choice.value=false
+ await tree.applied()
+ assert.deepEqual(vm.$el.props.selectedValues,[false])
+ const closed=vm.$el.props.onChoose
+ tree.unmount()
+ closed(1)
+ assert.deepEqual(events,[0,null])
+ const initial=Object.freeze([null])
+ const many=createTreeApp({render(){return h(List,{items,selected:initial,multiple:'',onSelect:v=>events.push(v)})}})
+ const box=many.mount()
+ box.$el.props.onChoose(1)
+ box.$el.props.onChoose(0)
+ assert.deepEqual(events.slice(-2),[[null,0],[]])
+ assert.deepEqual(initial,[null])
+ many.unmount()
+ const empty=createTreeApp({render(){return h(List,{items})}})
+ assert.deepEqual(empty.mount().$el.props.selectedValues,[])
+ empty.unmount()
+ console.log('PASS listbox null vs absent, zero, false, multiple, stale callbacks and disabled options')
+}

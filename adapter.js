@@ -87,6 +87,37 @@ export function hostTabs() {
   return {Tabs,Tab}
 }
 
+// Preserve an explicit null option before the renderer removes null-valued props.
+export function hostListbox() {
+  return {inheritAttrs:false, emits:['select','update:modelValue'], setup(_, {attrs, slots, emit}) {
+    let generation = 0
+    onScopeDispose(() => { generation++ })
+    return () => {
+      const current = ++generation
+      const {items, multiple} = attrs
+      const multi = multiple === '' || multiple === true
+      const model = 'modelValue' in attrs
+      const value = model ? attrs.modelValue : attrs.selected
+      if (multi && value != null && !Array.isArray(value)) throw TypeError('Expected an array of selected values')
+      const selectedValues = multi ? [...(value ?? [])] : value === undefined ? [] : [value]
+      function onChoose(index) {
+        if (generation !== current || !Number.isInteger(index) || index < 0 || index >= items.length) return
+        const item = items[index]
+        if (!item || item.disabled || attrs.disabled === true || attrs.disabled === '') return
+        const chosen = item.value
+        const active = selectedValues.includes(chosen)
+        if (chosen === undefined || (!multi && active)) return
+        const next = !multi ? chosen : active ? selectedValues.filter(v=>v!==chosen) : [...selectedValues,chosen]
+        emit(model ? 'update:modelValue' : 'select', next)
+      }
+      return h('host-listbox', {...attrs, selectedValues, onChoose}, [
+        ...(slots.default?.() ?? []),
+        ...(slots.footer ? [h('footer',{},slots.footer())] : [])
+      ])
+    }
+  }}
+}
+
 // Build semantic, keyed rows for a projector. Layout stays in the native view.
 export function hostTable({rowKey=item=>item.id,localPaging=false,localSort=false,
   sortValue=(item,key)=>item[key]} = {}) {
