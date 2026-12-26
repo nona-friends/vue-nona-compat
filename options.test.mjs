@@ -45,6 +45,15 @@ assert.match(keyed,/KEYED_FRAGMENT/)
 assert.throws(()=>compileOptions(legacyList.replace('<n-cell','<n-col/><n-cell'),'Ambiguous.vue',legacy),/Ambiguous.vue.*key/)
 assert.throws(()=>compileOptions(legacyList.replace('<n-cell','<n-cell v-if="r.ok"'),'Branch.vue',legacy),/Branch.vue.*key/)
 const keys=nativeProfile({nativeEvents:true,keyEvents:true})
+const guardOnly='<template><editor @keyup.enter.prevent @input="write"/></template>'
+assert.throws(()=>compileOptions(guardOnly,'NoKeys.vue',tableProfile),/NoKeys.vue.*enter/)
+const guarded=compileOptions(guardOnly,'NoDefault.vue',keys)
+assert.doesNotMatch(guarded,/onKeyup|withKeys|withModifiers|vue-nona-compat\/keys/)
+assert.match(guarded,/onInput/)
+for (const directive of ['click.enter.prevent','keyup.unknown.prevent','keyup.enter','keyup.enter.prevent="save"']) {
+  const source='<template><editor @'+directive+'/></template>'
+  assert.throws(()=>compileOptions(source,'Guard.vue',keys),/Guard.vue.*(enter|unknown)/)
+}
 const editor='<template><editor @keydown.ctrl.enter.exact="send" @keydown.shift.ctrl.enter="queue" @keydown.exact.esc="cancel" @keyup.up="previous"/></template>'
 assert.throws(()=>compileOptions(editor,'Strict.vue',tableProfile),/Strict.vue.*ctrl/)
 assert.throws(()=>compileOptions('<template><editor @click.ctrl="action"/></template>','Pointer.vue',keys),/Pointer.vue.*ctrl/)

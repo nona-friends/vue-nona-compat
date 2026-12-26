@@ -20,14 +20,15 @@ export function nativeProfile({elements=[], attributes={}, ignore=[], nativeEven
     directiveTransforms.model = (dir,node,context) => node.tag==='input'
       ? transformModel(dir,node,context) : DOMDirectiveTransforms.model(dir,node,context)
   }
+  const keyboard = p => keyEvents && p.arg?.isStatic && ['keydown','keyup'].includes(p.arg.content)
+  const keyModifier = m => ['ctrl','shift','meta','alt','exact','enter','esc','up','down',
+    'left','right','space','tab','delete'].includes(m.content)
   // With no handler, guarding the browser default action has no native effect.
   const inertGuard = p => nativeEvents && p.name==='on' && !p.exp &&
     p.modifiers.some(m=>m.content==='prevent') &&
-    p.modifiers.every(m=>['stop','prevent','self','exact'].includes(m.content))
-  const keyGuard = p => keyEvents && p.name==='on' && p.exp && p.arg?.isStatic &&
-    ['keydown','keyup'].includes(p.arg.content) && p.modifiers.length>0 &&
-    p.modifiers.every(m=>['ctrl','shift','meta','alt','exact','enter','esc','up','down',
-      'left','right','space','tab','delete'].includes(m.content))
+    p.modifiers.every(m=>['stop','prevent','self','exact'].includes(m.content) || (keyboard(p) && keyModifier(m)))
+  const keyGuard = p => p.name==='on' && p.exp && keyboard(p) &&
+    p.modifiers.length>0 && p.modifiers.every(keyModifier)
   return {
     elements, styles, directiveTransforms, directives:Object.keys(directiveTransforms), inertGuard,
     legacyForKeys, keyGuard, renderScript, textInputModel, componentModelModifiers,
