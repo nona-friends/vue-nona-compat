@@ -79,11 +79,11 @@ export function projectComponent(component, { rootProps, configure, render, onCo
 
 // Small opt-in query bindings. Transport, document loading and cache belong to the app.
 export function bindQueries(vm, client, specs) {
-  const cleanup = []
+  const cleanup = new Set()
   const queries = client.queries || (client.queries = {})
   const evaluate = f => typeof f === 'function' ? f.call(vm) : f
   function listen(spec, ready, deliver, fallback) {
-    if (!client.subscribe) return
+    if (!client.subscribe) return () => {}
     const params = () => {
       const generation = ready()
       if (!generation || evaluate(spec.skip)) return null
@@ -91,7 +91,7 @@ export function bindQueries(vm, client, specs) {
       if (Object.hasOwn(spec,'context')) args.context = evaluate(spec.context)
       return { generation, args }
     }
-    cleanup.push(vm.$watch(params, (current, _, onCleanup) => {
+    const unwatch = vm.$watch(params, (current, _, onCleanup) => {
       if (!current) return
       const { generation, args } = current
       let live = true, subscription
@@ -118,7 +118,10 @@ export function bindQueries(vm, client, specs) {
         })
         if (!live) close()
       } catch (reason) { error(reason) }
-    }, {immediate:true, deep:true}))
+    }, {immediate:true, deep:true})
+    const release = () => { if (cleanup.delete(release)) unwatch() }
+    cleanup.add(release)
+    return release
   }
   for (const key of Object.keys(specs)) {
     const option = specs[key]
@@ -145,15 +148,27 @@ export function bindQueries(vm, client, specs) {
       if (!option.manual) vm[key] = option.update ? option.update.call(vm, result.data) : result.data[key]
       option.result?.call(vm, result)
     }
-    if (option.subscribeToMore) {
-      for (const spec of [].concat(option.subscribeToMore)) {
-        listen(spec, () => ready.value, (subscriptionData, variables) => {
-          const data = spec.updateQuery?.call(vm, previous, { subscriptionData, variables })
-          if (data !== undefined && data !== previous) publish({data})
-        }, option.error)
-      }
+    function subscribeToMore(spec) {
+      if (stopped) return () => {}
+      return listen(spec, () => ready.value, (subscriptionData, variables) => {
+        const data = spec.updateQuery?.call(vm, previous, { subscriptionData, variables })
+        if (data !== undefined && data !== previous) publish({data})
+      }, option.error)
     }
-    const handle = reactive({loading:false, refetch:() => execute(params())})
+    if (option.subscribeToMore) {
+      for (const spec of [].concat(option.subscribeToMore)) subscribeToMore(spec)
+    }
+    let overrides = {}
+    function refetch(variables) {
+      if (stopped) return
+      const args = params()
+      if (args) {
+        overrides = { ...overrides, ...variables }
+        args.variables = { ...args.variables, ...overrides }
+      }
+      return execute(args)
+    }
+    const handle = reactive({loading:false, refetch, subscribeToMore})
     function loading(value) {
       if (handle.loading === value) return
       handle.loading = value
@@ -181,8 +196,11 @@ export function bindQueries(vm, client, specs) {
       }
     }
     queries[key] = handle
-    const unwatch = vm.$watch(params, execute, { immediate:true, deep:true })
-    cleanup.push(() => {
+    const unwatch = vm.$watch(params, args => {
+      overrides = {}
+      return execute(args)
+    }, { immediate:true, deep:true })
+    cleanup.add(() => {
       stopped = true
       ready.value = 0
       previous = undefined
@@ -192,7 +210,10 @@ export function bindQueries(vm, client, specs) {
       if (queries[key] === handle) delete queries[key]
     })
   }
-  return () => cleanup.forEach(fn => fn())
+  return () => {
+    cleanup.forEach(fn => fn())
+    cleanup.clear()
+  }
 }
 
 // Vue plugin for a shared transport. The query handles belong to the

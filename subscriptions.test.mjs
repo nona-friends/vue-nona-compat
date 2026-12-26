@@ -88,3 +88,70 @@ assert.equal(vm.count,11)
 assert.equal(seen.at(-1),11)
 assert.ok(streams.every(s=>s.closed===1))
 console.log('PASS subscription updates, conditional streams, refresh, invalidation, mutation forwarding and unmount')
+
+const calls=[],received=[],channels=[],source=ref('a')
+let release
+const scoped=createTreeApp({
+ data:()=>({value:0}),
+ apollo:{
+  value:{query:'values',variables:()=>({source:source.value,first:2}),
+   result(){
+    if(!release) release=this.$apollo.queries.value.subscribeToMore({
+     document:'changed',variables(){return {source:source.value}},
+     updateQuery(prev,{subscriptionData,variables}){
+      received.push(variables.source)
+      return {value:prev.value+subscriptionData.data.delta}
+     }
+    })
+   }}
+ },
+ render(){return h('text',null,String(this.value))}
+},{configure(app){app.use(installQueries,{
+ async query({variables}){calls.push({...variables});return {data:{value:calls.length}}},
+ subscribe({variables}){
+  return {subscribe(observer){
+   const c={...observer,variables,closed:0}
+   channels.push(c)
+   return {unsubscribe(){c.closed++}}
+  }}
+ }
+})}})
+const comp=scoped.mount()
+await flush()
+const handle=comp.$apollo.queries.value
+assert.equal(typeof release,'function')
+assert.equal(channels.length,1)
+channels[0].next({data:{delta:3}})
+assert.equal(comp.value,4)
+const opts=Object.freeze({after:'2',filter:'active'})
+await handle.refetch(opts)
+await flush()
+assert.deepEqual(calls[1],{source:'a',first:2,after:'2',filter:'active'})
+assert.equal(channels[0].closed,1)
+channels[0].next({data:{delta:10}})
+assert.equal(comp.value,2)
+await handle.refetch({first:null,last:2,after:null,before:'3'})
+await handle.refetch()
+await flush()
+assert.deepEqual(calls[2],{source:'a',first:null,last:2,after:null,before:'3',filter:'active'})
+assert.deepEqual(calls[3],calls[2])
+source.value='b'
+await flush()
+assert.deepEqual(calls.at(-1),{source:'b',first:2})
+assert.equal(channels.filter(c=>!c.closed).length,1)
+channels.at(-1).next({data:{delta:7}})
+assert.equal(comp.value,12)
+assert.deepEqual(received,['a','b'])
+release();release()
+await handle.refetch()
+await flush()
+assert.ok(channels.every(c=>c.closed===1))
+const off=handle.subscribeToMore({document:'last'})
+await flush()
+assert.equal(channels.at(-1).closed,0)
+scoped.unmount()
+off()
+handle.subscribeToMore({document:'late'})
+await flush()
+assert.ok(channels.every(c=>c.closed===1))
+console.log('PASS refetch variable merging and imperative subscription lifetime')
