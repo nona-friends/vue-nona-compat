@@ -15,13 +15,18 @@ export function nativeProfile({elements=[], attributes={}, ignore=[], nativeEven
       key:{ type:4, isStatic:true, content:key, constType:3, loc:d.loc },value:d.exp}]})
   }
   for (const name of ignore) directiveTransforms[name] = () => ({props:[]})
+  // With no handler, guarding the browser default action has no native effect.
+  const inertGuard = p => nativeEvents && p.name==='on' && !p.exp &&
+    p.modifiers.some(m=>m.content==='prevent') &&
+    p.modifiers.every(m=>['stop','prevent','self','exact'].includes(m.content))
   return {
-    elements, styles, directiveTransforms, directives:Object.keys(directiveTransforms),
+    elements, styles, directiveTransforms, directives:Object.keys(directiveTransforms), inertGuard,
     modifiers:[...modifiers,...(nativeEvents ? ['stop','prevent','self'] : [])],
     transforms:[node => {
       if (!nativeEvents || node.type!==1) return
       node.props=node.props.filter(p=>{
         if (p.type!==7 || p.name!=='on' || !p.modifiers.length) return true
+        if (inertGuard(p)) return false
         if (p.modifiers.some(m=>!['stop','prevent','self'].includes(m.content)))
           throw Error('Unsupported native event '+p.loc.source)
         p.modifiers=[]
@@ -51,6 +56,7 @@ export function compileOptions(source, filename, profile = {}) {
       if ((n.tagType===0 || ['transition','transition-group','Transition','TransitionGroup'].includes(n.tag))
           && !tags.has(n.tag)) reject(n,n.tag)
       for(const p of n.props){
+        if(p.type===7 && profile.inertGuard?.(p)) continue
         if(p.type===7 && (!['on','if','else','else-if','model','for','bind','slot','once',...profile.directives||[]].includes(p.name)
            || p.modifiers.some(m=>!profile.modifiers?.includes(m.content)))) reject(p,p.loc.source)
         if(['innerHTML','outerHTML'].includes(p.arg?.content||p.name)) reject(p,p.loc.source)
