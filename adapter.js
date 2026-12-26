@@ -1,4 +1,4 @@
-import { h, mergeProps, onScopeDispose, onUnmounted, reactive, shallowRef, triggerRef } from '@vue/runtime-core'
+import { h, cloneVNode, Fragment, Comment, Text, mergeProps, onScopeDispose, onUnmounted, reactive, shallowRef, triggerRef } from '@vue/runtime-core'
 import { createTreeApp } from './tree-app.js'
 
 // Bridge an individual value/input component without changing model semantics globally.
@@ -43,6 +43,48 @@ export function hostComponent(type, slots = [], slotProps) {
       ...(ctx.slots.default ? renderSlot('default') : [])
     ])
   }}
+}
+
+// Render all tab titles, but instantiate only the selected panel.
+export function hostTabs() {
+  const Tab = {inheritAttrs:false, setup(_, {attrs, slots}) {
+    return () => h('host-tab', attrs, [
+      h('host-title', {}, slots.title?.() ?? String(attrs.title ?? '')),
+      ...(attrs.selected ? slots.default?.() ?? [] : [])
+    ])
+  }}
+  const Tabs = {inheritAttrs:false, emits:['input','update:modelValue'], setup(_, {attrs, slots, emit}) {
+    let local = shallowRef(0), generation = 0
+    onScopeDispose(() => { generation++ })
+    return () => {
+      const list = [], current = ++generation
+      function collect(nodes) {
+        for (const node of nodes) {
+          if (node.type === Fragment) collect(node.children)
+          else if (node.type === Tab) list.push(node)
+          else if (node.type !== Comment && !(node.type === Text && !node.children.trim())) {
+            throw TypeError('Expected a Tab in Tabs')
+          }
+        }
+      }
+      collect(slots.default?.() ?? [])
+      const enabled = index => Number.isInteger(index) && index >= 0 && index < list.length &&
+        ![true,''].includes(list[index].props?.disabled)
+      const model = 'modelValue' in attrs, controlled = model || 'value' in attrs
+      const value = model ? attrs.modelValue : controlled ? attrs.value :
+        enabled(local.value) ? local.value : list.findIndex((_,i) => enabled(i))
+      function onSelect(index) {
+        if (generation !== current || index === value || !enabled(index)) return
+        if (!controlled) local.value = index
+        emit(model ? 'update:modelValue' : 'input', index)
+      }
+      return h('host-tabs', {...attrs, value, onSelect}, [
+        ...list.map((tab,i) => cloneVNode(tab, {selected:i===value})),
+        ...(slots['toolbar-end']?.() ?? [])
+      ])
+    }
+  }}
+  return {Tabs,Tab}
 }
 
 // Build semantic, keyed rows for a projector. Layout stays in the native view.

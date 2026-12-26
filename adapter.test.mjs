@@ -385,3 +385,60 @@ await nextTick()
 assert.deepEqual(factoryVM.items,['books-a'])
 assert.equal(factoryVM.$apollo.queries.items,undefined)
 console.log('PASS per-component query factories, reactive variables and stale responses')
+
+{
+ const {hostTabs}=await import('./adapter.js')
+ const {Fragment,Comment}=await import('@vue/runtime-core')
+ const {Tabs,Tab}=hostTabs()
+ const selected=ref(0),items=ref(['A','B','C']),events=[],life=[]
+ const Pane={props:['label'],mounted(){life.push('+'+this.label)},unmounted(){life.push('-'+this.label)},
+  render(){return h('text',{},'pane '+this.label)}}
+ const panels=()=>[h(Comment),h(Fragment,null,[h(Fragment,null,items.value.map(label=>
+  h(Tab,{key:label,disabled:label==='C'},{title:()=>label,default:()=>h(Pane,{label})})))])]
+ const controlled=createTreeApp({render(){return h(Tabs,{value:selected.value,onInput:i=>events.push(i)},{
+  default:panels,'toolbar-end':()=>h('action',{},'Add')
+ })}})
+ const view=controlled.mount()
+ assert.deepEqual(life,['+A'])
+ assert.equal(readText(view.$el),'A pane A B C Add')
+ const select=view.$el.props.onSelect
+ for(const i of [-1,0,0.5,'1',2,3,1])select(i)
+ await controlled.applied()
+ assert.deepEqual(events,[1])
+ assert.deepEqual(life,['+A'])
+ selected.value=1
+ await controlled.applied()
+ assert.deepEqual(life,['+A','-A','+B'])
+ assert.equal(readText(view.$el),'A B pane B C Add')
+ items.value=['C','B','A']
+ await controlled.applied()
+ assert.deepEqual(life,['+A','-A','+B'])
+ select(1)
+ view.$el.props.onSelect(0)
+ assert.deepEqual(events,[1])
+ const latest=view.$el.props.onSelect
+ controlled.unmount()
+ latest(2)
+ assert.deepEqual(events,[1])
+ items.value=['A','B','C']
+ const lazy=createTreeApp({render(){return h(Tabs,{},panels)}})
+ const local=lazy.mount()
+ local.$el.props.onSelect(1)
+ await lazy.applied()
+ assert.equal(local.$el.props.value,1)
+ assert.equal(readText(local.$el),'A B pane B C')
+ items.value=['A']
+ await lazy.applied()
+ assert.equal(readText(local.$el),'A pane A')
+ lazy.unmount()
+ items.value=['A','B','C']
+ const model=createTreeApp({render(){return h(Tabs,{modelValue:selected.value,
+  'onUpdate:modelValue':i=>{events.push(i);selected.value=i}},panels)}})
+ const modern=model.mount()
+ modern.$el.props.onSelect(0)
+ await model.applied()
+ assert.deepEqual(events,[1,0])
+ assert.equal(readText(modern.$el),'A pane A B C')
+ model.unmount()
+ console.log('PASS lazy tab slots, keyed panes, controlled and local selection, stale input')
+}
