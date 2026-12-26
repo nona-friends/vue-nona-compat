@@ -192,3 +192,76 @@ views.unmount()
 feed.filter(s=>s.query==='patch').at(-1).next({data:{by:9}})
 assert.deepEqual(merged,[['rows',1,'patch',2],['rows',1,'patch',2],['rows',5,'patch',2]])
 console.log('PASS transport subscription merge with the current query variables and explicit handler precedence')
+
+{
+const requests=[], observers=[], page=ref(1), pause=ref(false), unmount=[]
+const store={
+ async query({variables}){requests.push(variables.i);return {data:{count:requests.length}}},
+ observe(options,refresh){
+  assert.equal(this,store)
+  const ticket={...options,refresh,closed:0}
+  observers.push(ticket)
+  return ()=>ticket.closed++
+ }
+}
+const app=createTreeApp({
+ data(){return {count:0,extra:null}},
+ apollo:{count:{query:'totals',variables:()=>({i:page.value}),skip:()=>pause.value,pollInterval:50}},
+ beforeUnmount(){
+  this.$apollo.queries.count.stopPolling()
+  unmount.push('stopped')
+ },
+ render(){return h('text',null,String(this.count))}
+},{configure(a){a.use(installQueries,store)}})
+const scope=app.mount()
+await flush()
+const live=name=>observers.filter(o=>o.query===name&&!o.closed)
+const watchCount=()=>live('totals').at(-1)
+assert.equal(live('totals').length,1)
+assert.equal(watchCount().pollInterval,50)
+const pendingObserver=watchCount()
+page.value=2;await flush()
+await pendingObserver.refresh()
+assert.equal(pendingObserver.closed,1)
+assert.deepEqual(requests,[1,2])
+const activeObserver=watchCount()
+await activeObserver.refresh()
+assert.equal(watchCount(),activeObserver,'refresh must not re-register its own observer')
+assert.equal(scope.count,3)
+const handle=scope.$apollo.queries.count
+handle.stopPolling()
+assert.equal(watchCount().pollInterval,0)
+handle.startPolling(70)
+assert.equal(watchCount().pollInterval,70)
+assert.throws(()=>handle.startPolling(-1))
+assert.deepEqual(requests,[1,2,2])
+await handle.refetch({i:9})
+assert.equal(watchCount().variables.i,9)
+pause.value=true;await flush()
+assert.equal(live('totals').length,0)
+pause.value=false;await flush()
+assert.equal(watchCount().variables.i,2)
+const add=()=>scope.$apollo.addSmartQuery('extra',{query:'one',variables:{i:7},update:d=>d.count*2})
+const earlier=add()
+await flush()
+assert.equal(scope.extra,12)
+const old=live('one')[0]
+const later=add()
+await flush()
+await old.refresh()
+await earlier.refetch()
+assert.equal(scope.extra,14)
+assert.equal(live('one').length,1)
+assert.equal(scope.$apollo.queries.extra,later)
+assert.throws(()=>scope.$apollo.addSmartQuery('count',{query:'collision'}))
+const current=live('one')[0]
+app.unmount()
+await current.refresh()
+assert.deepEqual(requests,[1,2,2,9,2,7,7])
+assert.deepEqual(unmount,['stopped'])
+assert.ok(observers.every(o=>o.closed===1))
+assert.equal(scope.$apollo.queries.extra,undefined)
+assert.equal(scope.$apollo.queries.count,undefined)
+assert.throws(add)
+console.log('PASS query observers, explicit polling changes, lazy query replacement and beforeUnmount cleanup')
+}

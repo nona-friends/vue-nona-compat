@@ -1,4 +1,4 @@
-import { h, mergeProps, onUnmounted, reactive, shallowRef, triggerRef } from '@vue/runtime-core'
+import { h, mergeProps, onScopeDispose, onUnmounted, reactive, shallowRef, triggerRef } from '@vue/runtime-core'
 import { createTreeApp } from './tree-app.js'
 
 // Bridge an individual value/input component without changing model semantics globally.
@@ -211,21 +211,46 @@ export function bindQueries(vm, client, specs) {
       }
       return execute(args)
     }
-    const handle = reactive({loading:false, refetch, subscribeToMore})
+    let detach, requestedInterval
+    const interval = () => requestedInterval ?? evaluate(option.pollInterval) ?? 0
+    function observe(args) {
+      detach?.()
+      detach = undefined
+      if (!args || !client.observe || stopped) return
+      let valid = false
+      const release = client.observe({...args, pollInterval:interval()}, () => {
+        if (valid && !stopped) return execute(args, true)
+      })
+      // A synchronous initial emission is covered by the query below.
+      valid = true
+      detach = () => {
+        valid = false
+        if (typeof release === 'function') release()
+        else release?.unsubscribe()
+      }
+    }
+    function startPolling(ms) {
+      if (stopped) return
+      if (!Number.isFinite(ms) || ms < 0) throw RangeError('Invalid polling interval')
+      requestedInterval = ms
+      observe(activeQuery)
+    }
+    const handle = reactive({loading:false, refetch, subscribeToMore, startPolling, stopPolling:() => startPolling(0)})
     function loading(value) {
       if (handle.loading === value) return
       handle.loading = value
       option.watchLoading?.call(vm, value, value ? 1 : -1)
     }
-    async function execute(args) {
+    async function execute(args, keepObservation = false) {
       if (stopped) return
       const ticket = ++version
       ready.value = 0
       activeQuery = args
       previous = undefined
       loading(Boolean(args))
-      if (!args) return
       try {
+        if (!keepObservation) observe(args)
+        if (!args) return
         const result = await client.query(args)
         if (ticket !== version) return
         publish(result)
@@ -240,12 +265,19 @@ export function bindQueries(vm, client, specs) {
       }
     }
     queries[key] = handle
+    if (client.observe && typeof option.pollInterval === 'function') {
+      cleanup.add(vm.$watch(interval, () => {
+        if (requestedInterval === undefined) observe(activeQuery)
+      }))
+    }
     const unwatch = vm.$watch(params, args => {
       overrides = {}
       return execute(args)
     }, { immediate:true, deep:true })
     cleanup.add(() => {
       stopped = true
+      detach?.()
+      detach = undefined
       ready.value = 0
       activeQuery = undefined
       previous = undefined
@@ -266,25 +298,40 @@ export function bindQueries(vm, client, specs) {
 export function installQueries(app, transport) {
   if (typeof transport?.query !== 'function') throw TypeError('Expected a query transport')
   if ('$apollo' in app.config.globalProperties) throw Error('A query client is already installed')
-  const release = new WeakMap()
   const strategies = app.config.optionMergeStrategies
   strategies.apollo ??= (base, local) => ({ ...base, ...local })
   app.mixin({
     beforeCreate() {
       this.$apollo = { queries: Object.create(null), query: args => transport.query(args) }
+      if (typeof transport.observe === 'function') {
+        this.$apollo.observe = (args,refresh) => transport.observe(args,refresh)
+      }
       if (typeof transport.mutate === 'function') this.$apollo.mutate = args => transport.mutate(args)
       if (typeof transport.subscribe === 'function') this.$apollo.subscribe = args => transport.subscribe(args)
       if (typeof transport.mergeSubscription === 'function') {
         this.$apollo.mergeSubscription = (data,info) => transport.mergeSubscription(data,info)
       }
+      const added = new Map()
+      let disposed = false
+      this.$apollo.addSmartQuery = (key, option) => {
+        if (disposed) throw Error('Cannot add a query to an unmounted component')
+        if (typeof key !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_]*$/.test(key) ||
+            Object.hasOwn(this.$options.apollo || {}, key) || key in Object.prototype) {
+          throw Error('Invalid or reserved query name')
+        }
+        added.get(key)?.()
+        added.set(key, bindQueries(this, this.$apollo, {[key]:option}))
+        return this.$apollo.queries[key]
+      }
+      onScopeDispose(() => {
+        disposed = true
+        for (const stop of added.values()) stop()
+        added.clear()
+      })
     },
     created() {
       const specs = this.$options.apollo
-      if (specs) release.set(this, bindQueries(this, this.$apollo, specs))
-    },
-    beforeUnmount() {
-      release.get(this)?.()
-      release.delete(this)
+      if (specs) onScopeDispose(bindQueries(this, this.$apollo, specs))
     }
   })
 }
