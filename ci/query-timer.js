@@ -3,11 +3,11 @@ import { createTreeApp } from 'vue-nona-compat/tree-app'
 import { installQueries, useActivationScope } from 'vue-nona-compat/adapter'
 
 async function checkVisits() {
-  const show = ref(true)
+  const show = ref(true), selected = ref('first')
   let scope, first, mounts = 0
   const Editor = {setup() {
     mounts++
-    scope = useActivationScope()
+    scope = useActivationScope({ invalidateOn: selected })
     first = scope.capture()
     return () => h('text',null,'Editor')
   }}
@@ -27,8 +27,15 @@ async function checkVisits() {
   const current = scope.capture()
   if (mounts !== 1 || first() || hidden() || !current() || scope.revision !== 1)
     throw Error('Restored page accepted stale work')
+  selected.value = 'second'
+  selected.value = 'first'
+  if (current() || !scope.active || scope.revision !== 1)
+    throw Error('An outdated selection survived same-tick changes')
+  const last = scope.capture()
+  await nextTick()
+  if (!last() || current()) throw Error('Unexpected selection after update')
   pages.unmount()
-  if (current()) throw Error('Closed page accepted work')
+  if (last()) throw Error('Closed page accepted work')
 }
 
 const text = ref('a'), calls = []
@@ -49,6 +56,7 @@ const app = createTreeApp({
           if (this.$apollo.queries.slow || calls.length !== 1) throw Error('Pending request survived disposal')
           checkVisits().then(() => {
             console.log('PASS activation scope across page changes')
+            console.log('PASS selection changes within a visit')
             console.log('PASS one debounced request and timer disposal')
           })
         })
