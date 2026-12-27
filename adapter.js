@@ -291,11 +291,16 @@ export function bindQueries(vm, client, specs) {
       if (Object.hasOwn(spec,'context')) args.context = evaluate(spec.context)
       return { generation, args }
     }
-    const unwatch = vm.$watch(params, (current, _, onCleanup) => {
+    // Retire a stream as soon as its own inputs change. Only reconnect once
+    // per update, including a switch back to the original parameters.
+    const inputs = shallowRef(null)
+    const stopInputs = vm.$watch(params, current => { inputs.value = current },
+      {immediate:true, deep:true, flush:'sync'})
+    const unwatch = vm.$watch(() => inputs.value, (current, _, onCleanup) => {
       if (!current) return
       const { generation, args } = current
       let live = true, subscription
-      const valid = () => live && generation === ready()
+      const valid = () => live && current === inputs.value && generation === ready()
       const error = reason => {
         if (!valid()) return
         const handler = spec.onError || spec.error || fallback
@@ -311,15 +316,19 @@ export function bindQueries(vm, client, specs) {
         subscription = client.subscribe(args).subscribe({
           next(event) {
             if (!valid()) return
-            try { deliver(event, args.variables, args.query) }
+            try { deliver(event, args.variables, args.query, valid) }
             catch (reason) { error(reason) }
           },
           error
         })
         if (!live) close()
       } catch (reason) { error(reason) }
-    }, {immediate:true, deep:true})
-    const release = () => { if (cleanup.delete(release)) unwatch() }
+    }, {immediate:true})
+    const release = () => {
+      if (!cleanup.delete(release)) return
+      stopInputs()
+      unwatch()
+    }
     cleanup.add(release)
     return release
   }
@@ -359,12 +368,12 @@ export function bindQueries(vm, client, specs) {
     }
     function subscribeToMore(spec) {
       if (stopped) return () => {}
-      return listen(spec, () => ready.value, (subscriptionData, variables, subscription) => {
+      return listen(spec, () => ready.value, (subscriptionData, variables, subscription, valid) => {
         const data = spec.updateQuery
           ? spec.updateQuery.call(vm, previous, { subscriptionData, variables })
           : client.mergeSubscription?.(previous, {subscriptionData, variables, subscription,
             query:activeQuery.query, queryVariables:activeQuery.variables})
-        if (data !== undefined && data !== previous) publish({data})
+        if (valid() && data !== undefined && data !== previous) publish({data})
       }, option.error)
     }
     if (option.subscribeToMore) {
@@ -466,6 +475,9 @@ export function bindQueries(vm, client, specs) {
         hasResult = false
       }
       loading(Boolean(args) && !hasResult)
+      // A synchronous watchLoading callback can refetch with new variables.
+      // Leave the new request's timer and observer in place.
+      if (ticket !== version) return
       try {
         if (defer) {
           // A superseded watcher must settle even when its timer never fires.
@@ -478,7 +490,7 @@ export function bindQueries(vm, client, specs) {
           activeQuery = args
         }
         if (!keepObservation) observe(args)
-        if (!args) return
+        if (!args || ticket !== version) return
         const result = await client.query(args)
         if (ticket !== version) return
         publish(result)
