@@ -1,4 +1,4 @@
-import { parse, compileTemplate, rewriteDefault } from '@vue/compiler-sfc'
+import { parse, compileTemplate, rewriteDefault, babelParse, extractIdentifiers } from '@vue/compiler-sfc'
 import { parse as parseTemplate, transformModel, DOMDirectiveTransforms } from '@vue/compiler-dom'
 import { readFile } from 'node:fs/promises'
 
@@ -54,6 +54,31 @@ export function nativeProfile({elements=[], attributes={}, ignore=[], nativeEven
   }
 }
 
+// Bundled import() may lack Symbol.toStringTag. Vue also checks this flag
+// before unwrapping the component's default export in defineAsyncComponent.
+function moduleMarker(script, scriptOnly = false) {
+  if (scriptOnly && !script.includes('export')) return ''
+  const simple = !script.includes('__esModule') && !script.includes('\\u')
+  if (!scriptOnly && simple) return '\nexport const __esModule=true\n'
+  const {program,tokens}=babelParse(script,{sourceType:'module',tokens:true})
+  if (scriptOnly && !program.body.some(node => node.type==='ExportDefaultDeclaration' ||
+      (node.type==='ExportNamedDeclaration' && node.specifiers.some(s=>
+        (s.exported?.name ?? s.exported?.value)==='default')))) return ''
+  if (simple) return '\nexport const __esModule=true\n'
+  const marker=id=>(id?.name ?? id?.value)==='__esModule'
+  for (const node of program.body) {
+    if (node.type!=='ExportNamedDeclaration') continue
+    const decl=node.declaration
+    if (node.specifiers.some(s=>marker(s.exported)) || marker(decl?.id) ||
+        decl?.declarations?.some(d=>extractIdentifiers(d.id).some(marker))) return '\n'
+  }
+  // An existing private binding must keep its original value.
+  const names=new Set(tokens.map(t=>t.value))
+  let name='__esModule'
+  while (names.has(name)) name+='_'
+  return '\nconst '+name+'=true\nexport { '+name+' as __esModule }\n'
+}
+
 // Opt-in, separate from the strict script-setup entry point. Applications
 // must explicitly lower any browser markup to their own host vocabulary.
 export function compileOptions(source, filename, profile = {}) {
@@ -66,7 +91,7 @@ export function compileOptions(source, filename, profile = {}) {
     if(!profile.styles) fail('unsupported style')
     profile.styles(d.styles,filename)
   }
-  if(!d.template) return d.script.content
+  if(!d.template) return d.script.content+moduleMarker(d.script.content,true)
   const tags = new Set(profile.elements || [])
   const isCustomElement = tag => tags.has(tag)
   const ast = parseTemplate(d.template.content,{isCustomElement,prefixIdentifiers:true})
@@ -92,7 +117,8 @@ export function compileOptions(source, filename, profile = {}) {
       if(profile.legacyForKeys) normalizeKey(n,reject)
       if (profile.textInputModel && n.tag==='input' && n.props.some(p=>p.type===7 && p.name==='model')) {
         for (const p of n.props) {
-          const clash=p.type===6 ? p.name==='value' || (p.name==='type' && p.value?.content!=='text')
+          const clash=p.type===6 ? ['value','modelValue','model-value'].includes(p.name) ||
+              (p.name==='type' && p.value?.content!=='text')
             : (p.name==='model' && (p.arg || p.modifiers.length)) ||
               (p.name==='bind' && (!p.arg?.isStatic || ['type','value','modelValue','model-value'].includes(p.arg.content)))
           if (clash) reject(p,'text input '+p.loc.source)
@@ -101,6 +127,7 @@ export function compileOptions(source, filename, profile = {}) {
       if ((n.tagType===0 || ['transition','transition-group','Transition','TransitionGroup'].includes(n.tag))
           && !tags.has(n.tag)) reject(n,n.tag)
       for(const p of n.props){
+        if(['innerHTML','outerHTML'].includes(p.arg?.content||p.name)) reject(p,p.loc.source)
         if(p.type===7 && profile.keyGuard?.(p)) { usesKeys=true; continue }
         if(p.type===7 && profile.inertGuard?.(p)) continue
         // Keep Vue's generated modelModifiers and runtime emit semantics on components.
@@ -108,7 +135,6 @@ export function compileOptions(source, filename, profile = {}) {
             p.modifiers.every(m=>m.content==='trim' || m.content==='number')) continue
         if(p.type===7 && (!['on','if','else','else-if','model','for','bind','slot','once',...profile.directives||[]].includes(p.name)
            || p.modifiers.some(m=>!profile.modifiers?.includes(m.content)))) reject(p,p.loc.source)
-        if(['innerHTML','outerHTML'].includes(p.arg?.content||p.name)) reject(p,p.loc.source)
       }
     }
     for(const child of n.children||[]) visit(child)
@@ -121,9 +147,7 @@ export function compileOptions(source, filename, profile = {}) {
       nodeTransforms: profile.transforms || [], directiveTransforms:profile.directiveTransforms || {}}})
   if(result.errors.length) fail(result.errors[0])
   const script = d.script ? rewriteDefault(d.script.content,'__nativeOptions') : 'const __nativeOptions={}'
-  // Bundled import() may lack Symbol.toStringTag. Vue also checks this flag
-  // before unwrapping the component's default export in defineAsyncComponent.
-  return script+'\n'+result.code+'\n__nativeOptions.render=render\nexport const __esModule=true\nexport default __nativeOptions'
+  return script+'\n'+result.code+'\n__nativeOptions.render=render'+moduleMarker(script)+'export default __nativeOptions'
 }
 
 export const optionsSfc = (profile = {}) => ({ name:'native-options',setup(build) {

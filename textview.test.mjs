@@ -1,7 +1,28 @@
 import assert from 'node:assert/strict'
 import { mkdir,writeFile } from 'node:fs/promises'
+import { test } from 'node:test'
 import { buildApplication } from './build.mjs'
+import { compile } from './sfc.mjs'
 import { createTestGui } from './test-gui.mjs'
+
+for (const tag of ['NInput','NTextView']) {
+  const field = binding => compile(
+    '<script setup>import { '+tag+' } from "vue-nona-compat"; const state={value:"",field:"text"}; const modelValue="text"</script>\n'+
+    '<template><'+tag+' '+binding+'="state.value" /></template>', 'Field.vue')
+  for (const binding of ['v-model','v-model:modelValue','v-model:model-value']) {
+    await test('strict SFC binds '+binding+' on '+tag, () => {
+      const code = field(binding)
+      assert.match(code, /\b(?:modelValue|model-value)["']?:\s*state\.value/)
+      assert.match(code, /onUpdate:modelValue/)
+    })
+  }
+  for (const binding of ['v-model:value','v-model:[state.field]','v-model:[modelValue]']) {
+    await test('strict SFC rejects '+binding+' on '+tag, () => {
+      assert.throws(() => field(binding), error =>
+        error.message.startsWith('Field.vue:2 unsupported '+binding))
+    })
+  }
+}
 
 await mkdir('out',{recursive:true})
 await writeFile('out/textview.vue',`<script setup>

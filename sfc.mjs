@@ -16,8 +16,15 @@ export function compile(source, filename) {
       }
       if (!['slot','template'].includes(n.tag) && !/^[A-Z]/.test(n.tag)) fail(n, n.tag)
       for (const p of n.props) {
-        if (p.type === 7 && (!['bind','on','model','if','else','else-if','for','slot'].includes(p.name)
-          || p.modifiers.length || (p.name === 'model' && !['NInput','NTextView'].includes(n.tag)))) fail(p, p.loc.source)
+        if (p.type === 7) {
+          if (!['bind','on','model','if','else','else-if','for','slot'].includes(p.name)
+            || p.modifiers.length) fail(p, p.loc.source)
+          if (p.name === 'model') {
+            if (!['NInput','NTextView'].includes(n.tag)) fail(p, p.loc.source)
+            if (p.arg && (!p.arg.isStatic || !['modelValue','model-value'].includes(p.arg.content)))
+              fail(p, p.loc.source)
+          }
+        }
         if (['style','class','innerHTML'].includes(p.arg?.content || p.name)) fail(p, p.loc.source)
       }
     }

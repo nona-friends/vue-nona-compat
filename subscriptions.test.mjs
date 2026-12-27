@@ -4,6 +4,8 @@ import { createTreeApp } from './tree-app.js'
 import { installQueries } from './adapter.js'
 
 const id=ref(1), hidden=ref(false), paused=ref(false), room=ref('a')
+const channel=ref('view')
+let refresh
 const pending=[], streams=[], seen=[], errors=[], commands=[]
 const client={
  query({variables}){return new Promise(resolve=>pending.push(n=>resolve({data:{total:n,id:variables.id}})))},
@@ -28,12 +30,13 @@ const tree=createTreeApp({
      updateQuery(previous,{subscriptionData,variables}){
       assert.equal(this.count,previous.total)
       assert.equal(variables.room,room.value)
+      if(subscriptionData.data.refresh)refresh=this.$apollo.queries.count.refetch()
       if(subscriptionData.data.delta)return {...previous,total:previous.total+subscriptionData.data.delta}
      },onError:e=>errors.push(e.message)},
     {document:'clear',updateQuery:old=>({...old,total:0})}
    ]},
   $subscribe:{notes:{query:'notifications',skip:()=>hidden.value,
-   context(){return {tag:'view'}},result(event){seen.push(event.data.message)}}}
+   context(){return {tag:channel.value}},result(event){seen.push(event.data.message)}}}
  },
  render(){return h('text',null,String(this.count))}
 },{configure(app){app.use(installQueries,client)}})
@@ -55,12 +58,32 @@ first.next({data:{delta:0}})
 last('notifications').next({data:{message:'ok'}})
 assert.deepEqual(seen,[2,3,5,'ok'])
 assert.equal(vm.count,5)
-room.value='b';await flush()
+const oldNotes=last('notifications'),beforeChanges=streams.length
+const queued=Promise.resolve().then(()=>oldNotes.next({data:{message:'late'}}))
+channel.value='other'
+channel.value='view'
+oldNotes.next({data:{message:'stale'}})
+assert.equal(seen.at(-1),'ok')
+assert.equal(streams.length,beforeChanges)
+await queued
+await flush()
+assert.equal(seen.at(-1),'ok')
+assert.equal(oldNotes.closed,1)
+assert.equal(streams.length,beforeChanges+1)
+room.value='b'
+first.next({data:{delta:50}})
+first.error(Error('stale stream'))
+assert.equal(vm.count,5)
+assert.deepEqual(errors,[])
+await flush()
 first.next({data:{delta:50}})
 assert.equal(first.closed,1)
 last('adds').error(Error('offline'))
 assert.deepEqual(errors,['offline'])
-paused.value=true;await flush()
+paused.value=true
+last('adds').next({data:{delta:100}})
+assert.equal(vm.count,5)
+await flush()
 assert.deepEqual(active(),['clear','notifications'])
 last('clear').next({data:{}})
 assert.equal(vm.count,0)
@@ -71,7 +94,10 @@ assert.deepEqual(active(),['notifications'])
 pending[1](9);await flush()
 stale.next({data:{delta:50}})
 assert.equal(vm.count,9)
-const refresh=vm.$apollo.queries.count.refetch()
+last('adds').next({data:{delta:50,refresh:true}})
+assert.ok(refresh)
+assert.equal(vm.count,9,'A merge callback refreshed its parent and retired itself')
+assert.equal(seen.at(-1),9)
 await flush()
 assert.deepEqual(active(),['notifications'])
 pending[2](10);await refresh;await flush()
