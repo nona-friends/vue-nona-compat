@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { test } from 'node:test'
 import { application } from './scene.js'
 import { createTestGui } from './test-gui.mjs'
 import { compileOptions, nativeProfile } from './options.mjs'
@@ -10,9 +11,19 @@ const js = compileOptions(source,'App.vue')
 const only='<script>export default {render(){return "ready"}}</script>'
 assert.throws(()=>compileOptions(only,'Implicit.vue'),/Implicit.vue/)
 const handwritten=nativeProfile({renderScript:true})
+const common='/* export default stays in a comment */ module.exports={render(){return "ok"}}'
+assert.equal(compileOptions('<script>'+common+'</script>','Manual.vue',handwritten),common)
 const inline=compileOptions(only,'Cell.vue',handwritten)
 const module=await import('data:text/javascript,'+encodeURIComponent(inline))
 assert.equal(module.default.render(),'ready')
+for (const binding of ['export const __esModule=true', 'const flag=true; export {flag as __esModule}',
+  'const __esModule="private"']) {
+  const src=only.replace('<script>','<script>'+binding+'\n')
+  const compiled=compileOptions(src,'Cell.vue',handwritten)
+  const mod=await import('data:text/javascript,'+encodeURIComponent(compiled))
+  assert.equal(mod.__esModule,true)
+  assert.equal(mod.default.render(),'ready')
+}
 for(const bad of ['<script setup>const x=42</script>','<script src="file.js"></script>',only+'<style>p{}</style>'])
  assert.throws(()=>compileOptions(bad,'Rejected.vue',handwritten),/Rejected.vue/)
 const {functionalRender}=await import('./adapter.js')
@@ -186,27 +197,52 @@ assert.equal(searchVM.size,'many')
 componentRoot.unmount()
 console.log('PASS opt-in component model trim and number via Vue emits')
 
+for (const name of ['innerHTML','outerHTML']) {
+  for (const modifier of ['', '.trim', '.number']) {
+    const binding='v-model:'+name+modifier
+    await test('rejects '+binding+' with component model modifiers enabled',()=>{
+      const template='<template>\n<n-search '+binding+'="term"/></template>'
+      assert.throws(()=>compileOptions(template,'Invalid.vue',models),/Invalid.vue line 2 unsupported .*HTML/)
+    })
+  }
+}
+for (const name of ['modelValue','model-value']) {
+  await test('rejects static '+name+' alongside an input model',()=>{
+    const template=textTemplate.replace('type="text"',name+'="fixed"')
+    assert.throws(()=>compileOptions(template,'Field.vue',textProfile),/Field.vue line 1 unsupported text input/)
+  })
+}
+
 // Single-file bundles turn import() into a promise of a plain namespace.
 // Verify Vue can still unwrap the component and receive its declared prop.
 const { build } = await import('esbuild')
-const lazy = await build({
-  bundle:true, write:false, format:'esm', platform:'neutral',
-  stdin:{contents:`import {defineAsyncComponent} from 'vue'
-    export default defineAsyncComponent(()=>import('./Lazy.vue'))`},
-  plugins:[{name:'sample',setup(b){
-    b.onResolve({filter:/^vue$/},()=>({path:import.meta.resolve('@vue/runtime-core'),external:true}))
-    b.onResolve({filter:/Lazy\.vue$/},()=>({path:'Lazy.vue',namespace:'sample'}))
-    b.onLoad({filter:/.*/,namespace:'sample'},({path})=>({contents:compileOptions(
-      '<script>export default {props:["title"]}</script><template><note :label="title" /></template>',
-      path,nativeProfile({elements:['note']}))}))
-  }}]
-})
-const Lazy=(await import('data:text/javascript,'+encodeURIComponent(lazy.outputFiles[0].text))).default
-const lazyTree=createTreeApp({render(){return h(Lazy,{title:'Hello'})}})
-const lazyVM=lazyTree.mount()
-await new Promise(resolve=>setImmediate(resolve))
-await lazyTree.applied()
-assert.equal(lazyVM.$el.type,'note')
-assert.equal(lazyVM.$el.props.label,'Hello')
-lazyTree.unmount()
+async function assertLazy(source,profile) {
+  const lazy = await build({
+    bundle:true, write:false, format:'esm', platform:'neutral',
+    stdin:{contents:`import {defineAsyncComponent} from 'vue'
+      export default defineAsyncComponent(()=>import('./Lazy.vue'))`},
+    plugins:[{name:'sample',setup(b){
+      b.onResolve({filter:/^vue$/},()=>({path:import.meta.resolve('@vue/runtime-core'),external:true}))
+      b.onResolve({filter:/Lazy\.vue$/},()=>({path:'Lazy.vue',namespace:'sample'}))
+      b.onLoad({filter:/.*/,namespace:'sample'},({path})=>({contents:compileOptions(source,path,profile)}))
+    }}]
+  })
+  const Lazy=(await import('data:text/javascript,'+encodeURIComponent(lazy.outputFiles[0].text))).default
+  const lazyTree=createTreeApp({render(){return h(Lazy,{title:'Hello'})}})
+  const lazyVM=lazyTree.mount()
+  try {
+    await new Promise(resolve=>setImmediate(resolve))
+    await lazyTree.applied()
+    assert.equal(lazyVM.$el.type,'note')
+    assert.equal(lazyVM.$el.props.label,'Hello')
+  } finally {
+    lazyTree.unmount()
+  }
+}
+await assertLazy('<script>export default {props:["title"]}</script><template><note :label="title" /></template>',
+  nativeProfile({elements:['note']}))
 console.log('PASS bundled async component receives its declared prop')
+await test('bundled script-only async component receives its declared prop',()=>assertLazy(
+  `<script>import {h} from 'vue'
+    export default {props:['title'],render(){return h('note',{label:this.title})}}</script>`,
+  handwritten))
