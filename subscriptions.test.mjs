@@ -311,3 +311,81 @@ console.log('PASS query observers, explicit polling changes, lazy query replacem
  app.unmount()
  console.log('PASS background refresh keeps a mounted child and its pending event, explicit refetch still signals loading')
 }
+
+{
+ const requests=[], streams=[], failures=[]
+ let refresh
+ const app=createTreeApp({
+  data:()=>({rows:[]}),
+  apollo:{rows:{
+   query:'rows',variables:{scope:'a'},error:error=>failures.push(error.message),
+   update(data){
+    if(!Array.isArray(data.rows))throw Error('invalid rows')
+    return data.rows.slice()
+   },
+   subscribeToMore:{document:'changes',updateQuery:(prev,{subscriptionData})=>({
+    rows:[...prev.rows,subscriptionData.data.id]
+   })}
+  }},
+  render(){return h('text',null,this.rows.join(','))}
+ },{configure(a){a.use(installQueries,{
+  query({variables}){return new Promise((resolve,reject)=>requests.push({
+   variables,reply:rows=>resolve({data:{rows}}),reject
+  }))},
+  observe(args,notify){refresh=notify},
+  subscribe(){return {subscribe(observer){
+   const stream={...observer,closed:0}
+   streams.push(stream)
+   return ()=>stream.closed++
+  }}}
+ })}})
+ const vm=app.mount()
+ const handle=vm.$apollo.queries.rows
+ requests[0].reply([1])
+ await flush()
+ const first=streams[0]
+ const older=refresh(), latest=refresh()
+ await flush()
+ assert.equal(first.closed,1)
+ requests[2].reject(Error('offline'))
+ await latest
+ await flush()
+ requests[1].reply([99])
+ await older
+ await flush()
+ assert.deepEqual(failures,['offline'])
+ assert.equal(handle.loading,false)
+ assert.equal(streams.filter(s=>!s.closed).length,1)
+ first.next({data:{id:98}})
+ streams.at(-1).next({data:{id:2}})
+ assert.deepEqual(vm.rows,[1,2])
+ const page=handle.fetchMore({variables:{after:2},updateQuery:(prev,{fetchMoreResult})=>({
+  rows:prev.rows.concat(fetchMoreResult.rows)
+ })})
+ assert.deepEqual(requests[3].variables,{scope:'a',after:2})
+ requests[3].reply([3])
+ await page
+ assert.deepEqual(vm.rows,[1,2,3])
+ const retry=refresh()
+ requests[4].reply([4])
+ await retry
+ await flush()
+ assert.deepEqual(vm.rows,[4])
+ assert.equal(streams.filter(s=>!s.closed).length,1)
+ const invalid=refresh()
+ requests[5].reply(null)
+ await invalid
+ await flush()
+ assert.deepEqual(failures,['offline','invalid rows'])
+ assert.deepEqual(vm.rows,[4])
+ const nextPage=handle.fetchMore({variables:{after:4},updateQuery:(prev,{fetchMoreResult})=>({
+  rows:prev.rows.concat(fetchMoreResult.rows)
+ })})
+ requests[6].reply([5])
+ await nextPage
+ assert.deepEqual(vm.rows,[4,5])
+ assert.equal(streams.filter(s=>!s.closed).length,1)
+ app.unmount()
+ assert.ok(streams.every(s=>s.closed===1))
+ console.log('PASS a failed background refresh restores live updates and paging for the published result')
+}

@@ -42,11 +42,15 @@ export function application(gui, component, options) {
       props.text = n.text + n.children.map(c => c.type === '#text' ? c.text : '').join('')
     }
     if (!n.widget) {
-      n.widget = new gui.Element(n.type === '#text' ? 'text' : n.type, props, children)
-      if (n.type === 'button') n.off = n.widget.on('activate', () => {
+      // KeepAlive can reuse the node for a different widget after a return.
+      const widget = new gui.Element(n.type === '#text' ? 'text' : n.type, props, children)
+      n.widget = widget
+      if (n.type === 'button') n.off = widget.on('activate', () => {
+        if (closed || n.widget !== widget) return
         if (!n.props.disabled && n.props.onClick) n.props.onClick()
       })
-      if (n.type === 'entry' || n.type === 'textview') n.off = n.widget.on('input', event => {
+      if (n.type === 'entry' || n.type === 'textview') n.off = widget.on('input', event => {
+        if (closed || n.widget !== widget) return
         n.prev.text = event.text
         const update = n.props['onUpdate:modelValue']
         if (update && !(n.type === 'textview' && n.props.editable === false)) update(event.text)
@@ -75,11 +79,11 @@ export function application(gui, component, options) {
     const seen = new Set()
     sync(root, seen)
     for (const n of live) if (!seen.has(n)) {
+      const widget = n.widget
+      n.widget = null
       if (n.off) n.off()
-      n.widget.dispose()
-      // KeepAlive can move this logical node back from its storage container.
-      // Only its active native representation belongs to this scene.
-      n.widget = n.off = n.prev = n.last = null
+      widget.dispose()
+      n.off = n.prev = n.last = null
     }
     live = seen
     if (mounted) reportScene()

@@ -45,6 +45,12 @@ export function hostComponent(type, slots = [], slotProps) {
   }}
 }
 
+// Vue's mergeProps combines listeners on the same event in declaration order.
+function invokeListeners(handlers, ...args) {
+  if (!Array.isArray(handlers)) return handlers?.(...args)
+  for (const handler of handlers) handler(...args)
+}
+
 // Keep all titles. By default only the selected panel is mounted.
 export function hostTabs({activeByTab=false} = {}) {
   const Tab = {inheritAttrs:false, emits:activeByTab ? ['click'] : [], setup(_, {attrs, slots}) {
@@ -79,7 +85,7 @@ export function hostTabs({activeByTab=false} = {}) {
         enabled(local.value) ? local.value : list.findIndex((_,i) => enabled(i))
       function onSelect(index) {
         if (generation !== current || index === value || !enabled(index)) return
-        if (activeByTab) return list[index].props?.onClick?.()
+        if (activeByTab) return invokeListeners(list[index].props?.onClick)
         if (!controlled) local.value = index
         emit(model ? 'update:modelValue' : 'input', index)
       }
@@ -143,7 +149,7 @@ export function hostTable({rowKey=item=>item.id,localPaging=false,localSort=fals
         const sortDesc = Boolean(attrs.sortDesc ?? attrs['sort-desc'])
         Object.assign(props, {sortBy, sortDesc, onSort(key) {
           if (fields.some(f => f.key===key && f.sortable)) {
-            attrs.onSortChanged({sortBy:key, sortDesc:key===sortBy && !sortDesc})
+            invokeListeners(attrs.onSortChanged, {sortBy:key, sortDesc:key===sortBy && !sortDesc})
           }
         }})
       } else if (localSort) {
@@ -300,9 +306,11 @@ export function bindQueries(vm, client, specs) {
     const ready = shallowRef(0)
     let previous, activeQuery, continuation, hasResult = false
     function publish(result) {
+      // A rejected transformation must not replace the page used by live updates.
+      const data = result.data
+      if (!option.manual) vm[key] = option.update ? option.update.call(vm, data) : data[key]
       continuation = undefined
-      previous = result.data
-      if (!option.manual) vm[key] = option.update ? option.update.call(vm, result.data) : result.data[key]
+      previous = data
       option.result?.call(vm, result)
     }
     function subscribeToMore(spec) {
@@ -319,9 +327,12 @@ export function bindQueries(vm, client, specs) {
       for (const spec of [].concat(option.subscribeToMore)) subscribeToMore(spec)
     }
     let overrides = {}
+    const inputs = shallowRef()
     function refetch(variables) {
       if (stopped) return
       const args = params()
+      // This explicit request already includes any inputs queued for this turn.
+      if (inputs.value) inputs.value.handled = true
       if (args) {
         overrides = { ...overrides, ...variables }
         args.variables = { ...args.variables, ...overrides }
@@ -391,24 +402,29 @@ export function bindQueries(vm, client, specs) {
       handle.loading = value
       option.watchLoading?.call(vm, value, value ? 1 : -1)
     }
-    async function execute(args, keepObservation = false, defer = false) {
-      if (stopped) return
+    function invalidate() {
       const ticket = ++version
       cancelDelay?.()
       cancelDelay = undefined
       continuation = undefined
       ready.value = 0
+      activeQuery = undefined
+      return ticket
+    }
+    async function execute(args, keepObservation = false, defer = false) {
+      if (stopped) return
+      const ticket = invalidate()
       activeQuery = defer ? undefined : args
-      previous = undefined
       // A notification for the same query keeps its published content alive.
       // Toggling a loading branch here could discard a child's pending emit.
-      if (!keepObservation) hasResult = false
+      if (!keepObservation) {
+        previous = undefined
+        hasResult = false
+      }
       loading(Boolean(args) && !hasResult)
       try {
         if (defer) {
-          // Invalidate the old result and its observer as soon as inputs change.
           // A superseded watcher must settle even when its timer never fires.
-          observe(undefined)
           await new Promise(resolve => {
             const timer = setTimeout(resolve, delay)
             cancelDelay = () => { clearTimeout(timer); resolve() }
@@ -429,6 +445,9 @@ export function bindQueries(vm, client, specs) {
         return result
       } catch (error) {
         if (ticket !== version) return
+        // A failed notification leaves the last result on screen. Rebind its
+        // streams and enable paging under the new ticket, even after overlaps.
+        if (keepObservation && hasResult) ready.value = ticket
         if (!option.error) throw error
         option.error.call(vm, error)
       } finally {
@@ -441,22 +460,28 @@ export function bindQueries(vm, client, specs) {
         if (requestedInterval === undefined) observe(activeQuery)
       }))
     }
-    const unwatch = vm.$watch(params, (args, previousArgs) => {
+    // A reply can already be queued ahead of Vue's pre-flush. Retire it and
+    // the old observer now, but batch the next automatic request as usual.
+    const unwatchInputs = vm.$watch(params, args => {
       overrides = {}
-      const defer = delay > 0 && !!args && (watchVariables || (!!previousArgs && watchDocument))
+      if (activeQuery || cancelDelay) {
+        invalidate()
+        observe(undefined)
+      }
+      inputs.value = {args}
+    }, {immediate:true, deep:true, flush:'sync'})
+    const unwatch = vm.$watch(() => inputs.value, (current, previousInputs) => {
+      if (current.handled) return
+      const {args} = current
+      const defer = delay > 0 && !!args && (watchVariables || (!!previousInputs?.args && watchDocument))
       return execute(args, false, defer)
-    }, { immediate:true, deep:true })
+    }, {immediate:true})
     cleanup.add(() => {
       stopped = true
-      cancelDelay?.()
-      cancelDelay = undefined
-      continuation = undefined
-      detach?.()
-      detach = undefined
-      ready.value = 0
-      activeQuery = undefined
+      invalidate()
+      observe(undefined)
       previous = undefined
-      version++
+      unwatchInputs()
       unwatch()
       loading(false)
       if (queries[key] === handle) delete queries[key]

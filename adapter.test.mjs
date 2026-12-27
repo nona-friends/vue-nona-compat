@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { h, nextTick, ref } from '@vue/runtime-core'
+import { h, mergeProps, nextTick, ref } from '@vue/runtime-core'
 import { createTestGui } from './test-gui.mjs'
 import { application } from './scene.js'
 import { compileOptions, nativeProfile } from './options.mjs'
@@ -596,6 +596,47 @@ console.log('PASS per-component query factories, reactive variables and stale re
  tree.unmount()
  assert.deepEqual(live,[])
  console.log('PASS per-tab active state, keyed retained content and lazy disposal')
+}
+
+{
+ const {Tabs,Tab}=(await import('./adapter.js')).hostTabs({activeByTab:true})
+ const selected=ref(0), events=[]
+ const tabs=createTreeApp({render(){return h(Tabs,{},()=>['A','B','C'].map((title,i)=>
+  h(Tab,mergeProps({
+   key:title,title,active:selected.value===i,disabled:i===2,
+   onClick(...args){events.push(['first',title,...args]);selected.value=i}
+  },{onClick(...args){events.push(['second',selected.value,...args])}}))
+ ))}})
+ const vm=tabs.mount()
+ const select=vm.$el.props.onSelect
+ select(2)
+ select(1)
+ await tabs.applied()
+ select(0)
+ vm.$el.props.onSelect(1)
+ vm.$el.props.onSelect(0)
+ await tabs.applied()
+ assert.deepEqual(events,[['first','B'],['second',1],['first','A'],['second',0]])
+ tabs.unmount()
+
+ const order=ref(false), calls=[]
+ const grid=createTreeApp({render(){return h(Rows,mergeProps({
+  fields:[{key:'name',sortable:true},'id'],items:[],sortBy:'name',sortDesc:order.value,
+  onSortChanged(change){calls.push(['first',change]);order.value=change.sortDesc}
+ },{onSortChanged(change){calls.push(['second',change,order.value])}}))}})
+ const view=grid.mount()
+ view.$el.props.onSort('id')
+ view.$el.props.onSort('name')
+ await grid.applied()
+ view.$el.props.onSort('name')
+ await grid.applied()
+ assert.deepEqual(calls,[
+  ['first',{sortBy:'name',sortDesc:true}],['second',{sortBy:'name',sortDesc:true},true],
+  ['first',{sortBy:'name',sortDesc:false}],['second',{sortBy:'name',sortDesc:false},false]
+ ])
+ assert.equal(calls[0][1],calls[1][1])
+ grid.unmount()
+ console.log('PASS Vue merged listeners run once in order for tab selection and column sorting')
 }
 
 {

@@ -14,7 +14,7 @@ function component() {
   const transport = {
     query({query, variables}) {
       return new Promise((resolve,reject) => calls.push({
-        name:query, term:variables.term, reply:value => resolve({data:{match:value}}), reject
+        name:query, term:variables.term, variables, reply:value => resolve({data:{match:value}}), reject
       }))
     },
     observe({variables},notify) {
@@ -128,6 +128,74 @@ try {
   assert.equal(left.calls.length,2)
   assert.deepEqual(left.loading,[true,false,true,false,true,false])
   console.log('PASS isolated timers, skip, immediate manual refetch, superseded pages and disposal')
+
+  const sameTurn=component()
+  const first=sameTurn.handle.refetch({before:'old'})
+  sameTurn.calls[0].reply('first')
+  await first
+  await turn()
+  sameTurn.text.value='new'
+  const next=sameTurn.handle.refetch({after:'cursor'})
+  assert.deepEqual(sameTurn.calls[1].variables,{term:'new',after:'cursor'})
+  await turn()
+  sameTurn.calls[1].reply('page')
+  await next
+  await turn()
+  clock.tick(500)
+  await turn()
+  assert.equal(sameTurn.calls.length,2,'a queued watcher must not repeat the manual request')
+  assert.deepEqual(sameTurn.updates,['first','page'])
+  assert.equal(sameTurn.handle.loading,false)
+  sameTurn.skip.value=true
+  await sameTurn.handle.refetch({after:'ignored'})
+  sameTurn.skip.value=false
+  sameTurn.text.value='later'
+  await turn()
+  clock.tick(500)
+  await turn()
+  assert.equal(sameTurn.calls.length,3)
+  assert.deepEqual(sameTurn.calls[2].variables,{term:'later'})
+  sameTurn.calls[2].reply('later')
+  await turn()
+  sameTurn.app.unmount()
+  console.log('PASS same-turn filter and refetch preserve the new cursor, skip and later input')
+
+  const race=component()
+  clock.tick(500)
+  await turn()
+  // Queue the old continuation before Vue queues its automatic pre-flush.
+  race.calls[0].reply('obsolete')
+  race.text.value='intermediate'
+  race.text.value='second'
+  await turn()
+  assert.deepEqual(race.updates,[])
+  assert.equal(race.vm.match,null)
+  assert.deepEqual(race.loading,[true])
+  clock.tick(500)
+  await turn()
+  assert.deepEqual(race.calls.map(c=>c.term),['a','second'])
+  race.calls[1].reject(Error('obsolete'))
+  race.text.value='final'
+  race.observers[1].notify()
+  assert.equal(race.calls.length,2,'the old observer must be inert before pre-flush')
+  await turn()
+  assert.deepEqual(race.errors,[])
+  clock.tick(500)
+  await turn()
+  race.calls[2].reply('current')
+  await turn()
+  const oldPage=race.handle.fetchMore({updateQuery:(_,ctx)=>ctx.fetchMoreResult})
+  race.calls[3].reply('obsolete page')
+  race.skip.value=true
+  const skipped=race.handle.fetchMore({updateQuery:(_,ctx)=>ctx.fetchMoreResult})
+  assert.equal(race.calls.length,4)
+  await Promise.all([oldPage,skipped])
+  await turn()
+  assert.deepEqual(race.updates,['current'])
+  assert.deepEqual(race.loading,[true,false])
+  race.app.unmount()
+  assert.ok(race.observers.every(o=>o.count===1))
+  console.log('PASS stale replies, errors, observer notifications and pages are invalidated before pre-flush')
 
   const dynamic=component()
   dynamic.skip.value=true
