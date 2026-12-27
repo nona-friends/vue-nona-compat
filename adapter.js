@@ -431,6 +431,9 @@ export function bindQueries(vm, client, specs) {
         hasResult = false
       }
       loading(Boolean(args) && !hasResult)
+      // A synchronous watchLoading callback can refetch with new variables.
+      // Leave the new request's timer and observer in place.
+      if (ticket !== version) return
       try {
         if (defer) {
           // A superseded watcher must settle even when its timer never fires.
@@ -443,7 +446,7 @@ export function bindQueries(vm, client, specs) {
           activeQuery = args
         }
         if (!keepObservation) observe(args)
-        if (!args) return
+        if (!args || ticket !== version) return
         const result = await client.query(args)
         if (ticket !== version) return
         publish(result)

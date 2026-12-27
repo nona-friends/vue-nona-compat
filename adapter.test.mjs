@@ -679,3 +679,47 @@ console.log('PASS per-component query factories, reactive variables and stale re
  app.unmount()
  console.log('PASS listbox model and explicit select order, imperative open, disabled and stale events')
 }
+
+{
+ const observers=new Set(),calls=[],loading=[]
+ let redirected,revision=1
+ const transport={
+  observe({variables},refresh){
+   const observer={after:variables.after,refresh}
+   observers.add(observer)
+   return ()=>observers.delete(observer)
+  },
+  async query({variables}){
+   calls.push(variables.after)
+   return {data:{rows: [variables.after,revision]}}
+  }
+ }
+ const tree=createTreeApp({
+  data:()=>({rows:[]}),
+  apollo:{rows:{query:'rows',variables:{after:'p1'},
+   watchLoading(value){
+    loading.push(value)
+    if(value&&!redirected)redirected=this.$apollo.queries.rows.refetch({after:'p2'})
+   }
+  }},
+  render(){return h('text',null,this.rows.join(' '))}
+ },{configure(app){app.use(installQueries,transport)}})
+ const vm=tree.mount()
+ try{
+  assert.ok(redirected)
+  await redirected
+  assert.deepEqual(vm.rows,['p2',1])
+  assert.equal(observers.size,1)
+  const [live]=observers
+  revision++
+  await live.refresh()
+  assert.deepEqual(vm.rows,['p2',2],'refresh must keep the page selected by watchLoading')
+  assert.equal(live.after,'p2')
+  assert.deepEqual(calls,['p2','p2'])
+  assert.deepEqual(loading,[true,false])
+ }finally{
+  tree.unmount()
+ }
+ assert.equal(observers.size,0)
+ console.log('PASS synchronous refetch in watchLoading keeps the latest page on observed refresh')
+}
