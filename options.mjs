@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises'
 // Accept those modifiers only if an adapter explicitly requests that policy.
 export function nativeProfile({elements=[], attributes={}, ignore=[], nativeEvents=false,
   modifiers=[], styles, legacyForKeys=false, keyEvents=false, renderScript=false, textInputModel=false,
-  componentModelModifiers=false} = {}) {
+  componentModelModifiers=false, keyEventGuards=false} = {}) {
   const bindings = { show:'shown', ...attributes }
   const directiveTransforms = {}
   for (const [name, key] of Object.entries(bindings)) {
@@ -28,7 +28,8 @@ export function nativeProfile({elements=[], attributes={}, ignore=[], nativeEven
     p.modifiers.some(m=>m.content==='prevent') &&
     p.modifiers.every(m=>['stop','prevent','self','exact'].includes(m.content) || (keyboard(p) && keyModifier(m)))
   const keyGuard = p => p.name==='on' && p.exp && keyboard(p) &&
-    p.modifiers.length>0 && p.modifiers.every(keyModifier)
+    p.modifiers.some(keyModifier) && p.modifiers.every(m=>keyModifier(m) ||
+      (nativeEvents && keyEventGuards && ['stop','prevent'].includes(m.content)))
   return {
     elements, styles, directiveTransforms, directives:Object.keys(directiveTransforms), inertGuard,
     legacyForKeys, keyGuard, renderScript, textInputModel, componentModelModifiers,
@@ -37,7 +38,12 @@ export function nativeProfile({elements=[], attributes={}, ignore=[], nativeEven
       if (!nativeEvents || node.type!==1) return
       node.props=node.props.filter(p=>{
         if (p.type!==7 || p.name!=='on' || !p.modifiers.length) return true
-        if (keyGuard(p)) return true
+        if (keyGuard(p)) {
+          // A direct native event has no browser propagation or default action.
+          // Keep every real key and modifier condition for Vue's code generator.
+          p.modifiers=p.modifiers.filter(keyModifier)
+          return true
+        }
         if (inertGuard(p)) return false
         if (p.modifiers.some(m=>!['stop','prevent','self'].includes(m.content)))
           throw Error('Unsupported native event '+p.loc.source)

@@ -77,6 +77,31 @@ for(const event of [{key:'Enter'},{key:'Enter',ctrlKey:true,altKey:true},{key:'E
 dispatchKey(handlers,'keyup',{key:'ArrowUp'})
 assert.deepEqual(calls,['send','queue','cancel','previous'])
 keyApp.unmount()
+const guardedKeys=nativeProfile({nativeEvents:true,keyEvents:true,keyEventGuards:true})
+const mixed='<template><editor @keydown.enter.stop.prevent="submit" @keyup.esc.ctrl.exact.prevent="discard" /></template>'
+for (const profile of [keys,nativeProfile({keyEvents:true,keyEventGuards:true}),nativeProfile({nativeEvents:true,keyEventGuards:true})]) {
+  assert.throws(()=>compileOptions(mixed,'Guarded.vue',profile),/Guarded.vue.*enter/)
+}
+for (const event of ['click.enter.prevent','keydown.enter.capture','keydown.other.stop','keyup.unknown.prevent']) {
+  assert.throws(()=>compileOptions('<template><editor @'+event+'="submit" /></template>','Guarded.vue',guardedKeys),/Guarded.vue.*unsupported/)
+}
+const guardedCode=compileOptions(mixed,'Guarded.vue',guardedKeys)
+  .replaceAll('vue-nona-compat/keys',new URL('./keys.js',import.meta.url).href)
+const entry=(await import('data:text/javascript,'+encodeURIComponent(guardedCode))).default
+const actions=[]
+let bindings
+const inputs=createTreeApp({...entry,methods:{submit(){actions.push('submit')},discard(){actions.push('discard')}}},
+  {configure(app){app.component('editor',{render(){return h('field',this.$attrs)}})},
+   commit(root){bindings=root.children[0].props}})
+inputs.mount()
+dispatchKey(bindings,'keydown',{key:'Escape'})
+dispatchKey(bindings,'keydown',{key:'Enter'})
+dispatchKey(bindings,'keyup',{key:'Escape'})
+dispatchKey(bindings,'keyup',{key:'Escape',ctrlKey:true,altKey:true})
+dispatchKey(bindings,'keyup',{key:'Escape',ctrlKey:true})
+assert.deepEqual(actions,['submit','discard'])
+inputs.unmount()
+console.log('PASS direct key guards preserve key and modifier filtering without a browser event')
 assert.match(js,/resolveComponent\("n-label"\)/)
 assert.match(js,/title:/)
 assert.throws(()=>compileOptions('<template><div/></template>','Unsafe.vue'), /Unsafe.vue.*div/)
