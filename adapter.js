@@ -282,6 +282,11 @@ export function bindQueries(vm, client, specs) {
     }
     // Resolve the factory once per binding. Reactive inputs belong in its callbacks.
     const option = evaluate(specs[key])
+    const delay = option.debounce ?? 0
+    if (!Number.isFinite(delay) || delay < 0 || delay > 2147483647) throw RangeError('Invalid debounce interval')
+    const watchVariables = typeof option.variables === 'function'
+    const watchDocument = typeof option.query === 'function' || typeof option.context === 'function'
+    let cancelDelay
     const params = () => {
       if (evaluate(option.skip)) return null
       const args = {query:evaluate(option.query), variables:evaluate(option.variables) || {}}
@@ -386,18 +391,32 @@ export function bindQueries(vm, client, specs) {
       handle.loading = value
       option.watchLoading?.call(vm, value, value ? 1 : -1)
     }
-    async function execute(args, keepObservation = false) {
+    async function execute(args, keepObservation = false, defer = false) {
       if (stopped) return
       const ticket = ++version
+      cancelDelay?.()
+      cancelDelay = undefined
       continuation = undefined
       ready.value = 0
-      activeQuery = args
+      activeQuery = defer ? undefined : args
       previous = undefined
       // A notification for the same query keeps its published content alive.
       // Toggling a loading branch here could discard a child's pending emit.
       if (!keepObservation) hasResult = false
       loading(Boolean(args) && !hasResult)
       try {
+        if (defer) {
+          // Invalidate the old result and its observer as soon as inputs change.
+          // A superseded watcher must settle even when its timer never fires.
+          observe(undefined)
+          await new Promise(resolve => {
+            const timer = setTimeout(resolve, delay)
+            cancelDelay = () => { clearTimeout(timer); resolve() }
+          })
+          if (ticket !== version) return
+          cancelDelay = undefined
+          activeQuery = args
+        }
         if (!keepObservation) observe(args)
         if (!args) return
         const result = await client.query(args)
@@ -422,12 +441,15 @@ export function bindQueries(vm, client, specs) {
         if (requestedInterval === undefined) observe(activeQuery)
       }))
     }
-    const unwatch = vm.$watch(params, args => {
+    const unwatch = vm.$watch(params, (args, previousArgs) => {
       overrides = {}
-      return execute(args)
+      const defer = delay > 0 && !!args && (watchVariables || (!!previousArgs && watchDocument))
+      return execute(args, false, defer)
     }, { immediate:true, deep:true })
     cleanup.add(() => {
       stopped = true
+      cancelDelay?.()
+      cancelDelay = undefined
       continuation = undefined
       detach?.()
       detach = undefined
