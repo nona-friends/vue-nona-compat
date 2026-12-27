@@ -2,7 +2,7 @@
 export * from '@vue/runtime-core'
 const modifiers=['ctrl','shift','alt','meta']
 const names={
-  enter:['Enter'],esc:['Escape','Esc'],up:['ArrowUp','Up'],down:['ArrowDown','Down'],
+  enter:['Enter'],esc:['Escape','Esc'],escape:['Escape'],up:['ArrowUp','Up'],down:['ArrowDown','Down'],
   left:['ArrowLeft','Left'],right:['ArrowRight','Right'],space:[' '],tab:['Tab'],
   delete:['Backspace','Delete']
 }

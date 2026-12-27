@@ -375,7 +375,9 @@ await buildApplication('entry.js', 'out/app.js', {
 
 Профиль `nativeProfile({ nativeEvents:true, keyEvents:true })` компилирует
 обработчики `@keydown` и `@keyup` с фильтрами `ctrl`, `shift`, `alt`, `meta`,
-`exact`, `enter`, `esc`, `space`, `tab`, `delete` и стрелками. Для передачи
+`exact`, `enter`, `esc`, `escape`, `space`, `tab`, `delete` и стрелками.
+Модификатор `.escape` принимает `key: 'Escape'`, а короткая форма `.esc`
+также понимает прежнее имя клавиши `Esc`. Для передачи
 события в проекцию адаптер вызывает `dispatchKey` из `vue-nona-compat/keys`.
 С этим профилем компилятор также пропускает `@keyup.enter.prevent` и
 аналогичные объявления с известными клавишами и `.prevent` без обработчика.
