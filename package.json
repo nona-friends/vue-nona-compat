@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node paged-list.test.mjs && node textview.test.mjs && node retained.test.mjs && node documents.test.mjs && node adapter.test.mjs && node subscriptions.test.mjs && node debounce.test.mjs && node cache.test.mjs && node options.test.mjs && npm run build && node out/probe.js && node build.mjs demo && node test.mjs && node build.mjs composition && node composition.test.mjs && node build.mjs desk && node desk.test.mjs",
+    "test": "node paged-list.test.mjs && node textview.test.mjs && node retained.test.mjs && node activation.test.mjs && node documents.test.mjs && node adapter.test.mjs && node subscriptions.test.mjs && node debounce.test.mjs && node cache.test.mjs && node options.test.mjs && npm run build && node out/probe.js && node build.mjs demo && node test.mjs && node build.mjs composition && node composition.test.mjs && node build.mjs desk && node desk.test.mjs",
     "desk": "node build.mjs desk && bash elf.sh out/desk.js gui",
     "test:consumer": "node consumer.test.mjs",
     "elf": "bash elf.sh",

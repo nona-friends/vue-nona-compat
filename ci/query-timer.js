@@ -1,6 +1,35 @@
-import { h, ref, nextTick } from 'vue'
+import { h, ref, nextTick, KeepAlive } from 'vue'
 import { createTreeApp } from 'vue-nona-compat/tree-app'
-import { installQueries } from 'vue-nona-compat/adapter'
+import { installQueries, useActivationScope } from 'vue-nona-compat/adapter'
+
+async function checkVisits() {
+  const show = ref(true)
+  let scope, first, mounts = 0
+  const Editor = {setup() {
+    mounts++
+    scope = useActivationScope()
+    first = scope.capture()
+    return () => h('text',null,'Editor')
+  }}
+  const List = {render:() => h('text',null,'List')}
+  const pages = createTreeApp({
+    render:() => h(KeepAlive,null,() => h(show.value ? Editor : List))
+  })
+  pages.mount()
+  await nextTick()
+  if (!first()) throw Error('Lost first activation')
+  show.value = false
+  await nextTick()
+  const hidden = scope.capture()
+  if (first() || hidden()) throw Error('Inactive page accepted work')
+  show.value = true
+  await nextTick()
+  const current = scope.capture()
+  if (mounts !== 1 || first() || hidden() || !current() || scope.revision !== 1)
+    throw Error('Restored page accepted stale work')
+  pages.unmount()
+  if (current()) throw Error('Closed page accepted work')
+}
 
 const text = ref('a'), calls = []
 const app = createTreeApp({
@@ -18,7 +47,10 @@ const app = createTreeApp({
           if (!this.$apollo.queries.slow.loading) throw Error('Expected a queued request')
           app.unmount()
           if (this.$apollo.queries.slow || calls.length !== 1) throw Error('Pending request survived disposal')
-          console.log('PASS one debounced request and timer disposal')
+          checkVisits().then(() => {
+            console.log('PASS activation scope across page changes')
+            console.log('PASS one debounced request and timer disposal')
+          })
         })
       }
     }
