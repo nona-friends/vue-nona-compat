@@ -1,3 +1,13 @@
+# v0.3.0 — Retained pages, native controls and query lifetimes
+
+- Keep page state across navigation with Vue KeepAlive. Use `useActivationScope` to discard stale results after a page switch or a change to the selected item, even when the selection returns to its original value.
+- Render bounded pages of rows with `NPagedList` and edit multiline text with `NTextView`. Map tabs, listboxes and tables through the opt-in adapter. The table supports local sorting and pagination.
+- Use the native compiler profile for model bindings, scoped slots and keyboard events including Escape. Unsupported bindings fail at build time.
+- Debounce reactive queries, reuse cached data and detach listeners on teardown. The application still supplies its own transport.
+- Exercise a bundled app in a separate Node test project via `vue-nona-compat/testing`. The test GUI checks logical controls and subscriptions. Native input, focus and window behavior still require GTK acceptance.
+
+The GitHub release includes an installable package archive, two Linux executables and their test evidence. The target remains Vue 3.5.22 with Nona v0.38.0 on Ubuntu 24.04 x86-64 and GTK 4.14+. Browser DOM and general CSS are outside this preview.
+
 # v0.2.0 — Options API and native view adapters
 
 - Build ordinary JavaScript Options API components with an explicit native profile. The existing script setup compiler remains the default.

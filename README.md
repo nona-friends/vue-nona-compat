@@ -637,12 +637,12 @@ const apollo = {
 ### Подключение из своего проекта
 
 Из checkout этой версии выполните `npm ci`, затем `npm pack`.
-Скопируйте полученный архив `vue-nona-compat-0.2.0.tgz` в новый проект.
+Скопируйте полученный архив `vue-nona-compat-0.3.0.tgz` в новый проект.
 В новом каталоге выполните:
 
 ```sh
 npm init -y
-npm install ./vue-nona-compat-0.2.0.tgz
+npm install ./vue-nona-compat-0.3.0.tgz
 npx --no-install vue-nona-build entry.js bundle.js
 # Ubuntu 24.04 x64 with GTK installed:
 npx --no-install vue-nona-build entry.js app --elf
@@ -673,8 +673,38 @@ Lock-файл внешнего проекта сохраняется в `out/rec
 Черновик останется у выбранной заявки. «Отмена» закрывает его без записи,
 «Вернуть» отменяет последнее сохранение. Данные хранятся в памяти до выхода.
 Пример использует SFC, composable, provide/inject, watch, computed,
-слот редактора, события и v-model. Нативный сценарий CI проверяет поиск,
-очистку, фильтр и закрытие. Он не покрывает весь редактор.
+слот редактора, события и v-model. В CI нативные сценарии на 250 и 1 000 заявок
+проверяют поиск, выделение, фильтры, создание, валидацию, сохранение
+и отмену правок. При 250 заявках тест дополнительно открывает и закрывает
+редактор 100 раз и сверяет число видимых элементов управления.
+
+### Тест приложения из установленного архива
+
+В тестах Node.js можно подключить `createTestGui` из отдельной точки входа.
+Выполните `node check.mjs` из каталога, где установили пакет и собрали
+`bundle.js`. Пример рассчитан на приложение с одной кнопкой.
+
+```js
+// check.mjs
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { runInNewContext } from 'node:vm'
+import { createTestGui } from 'vue-nona-compat/testing'
+
+const { gui, all, close, subscriptions } = createTestGui()
+const code = await readFile('bundle.js', 'utf8')
+runInNewContext(code, { console, process: { getBuiltinModule: () => gui } })
+assert.equal(all('button').length, 1)
+all('button')[0].events.activate()
+await new Promise(resolve => setImmediate(resolve))
+close()
+assert.equal(subscriptions(), 0)
+```
+
+Используйте доверенный код приложения. Этот тест вызывает обработчик
+на логическом дереве и проверяет отключение подписок при закрытии окна.
+Ввод с клавиатуры, фокус и выделение проверяйте отдельно на GTK.
+Не импортируйте `vue-nona-compat/testing` из точки входа нативного приложения.
 
 ## Нативное демо
 

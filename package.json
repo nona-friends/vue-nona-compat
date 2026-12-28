@@ -1,6 +1,6 @@
 {
   "name": "vue-nona-compat",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -18,7 +18,7 @@
     "@vue/compiler-sfc": "3.5.22",
     "esbuild": "0.25.10"
   },
-  "exports": { ".": "./index.js", "./build": "./build.mjs", "./options": "./options.mjs", "./tree-app": "./tree-app.js", "./documents": "./documents.mjs", "./adapter": "./adapter.js", "./keys": "./keys.js" },
+  "exports": { ".": "./index.js", "./build": "./build.mjs", "./options": "./options.mjs", "./tree-app": "./tree-app.js", "./documents": "./documents.mjs", "./adapter": "./adapter.js", "./keys": "./keys.js", "./testing": "./test-gui.mjs" },
   "bin": { "vue-nona-build": "./cli.mjs" },
-  "files": ["index.js", "scene.js", "tree.js", "tree-app.js", "adapter.js", "keys.js", "documents.mjs", "options.mjs", "components.js", "build.mjs", "sfc.mjs", "cli.mjs", "elf.sh", "README.md", "SPEC.md"]
+  "files": ["index.js", "test-gui.mjs", "scene.js", "tree.js", "tree-app.js", "adapter.js", "keys.js", "documents.mjs", "options.mjs", "components.js", "build.mjs", "sfc.mjs", "cli.mjs", "elf.sh", "README.md", "SPEC.md"]
 }
