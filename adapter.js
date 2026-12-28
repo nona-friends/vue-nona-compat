@@ -1,5 +1,42 @@
-import { h, cloneVNode, Fragment, Comment, Text, mergeProps, onScopeDispose, onUnmounted, reactive, shallowRef, triggerRef } from '@vue/runtime-core'
+import {
+  h, cloneVNode, Fragment, Comment, Text, mergeProps, reactive, shallowRef, triggerRef,
+  getCurrentInstance, onActivated, onDeactivated, onScopeDispose, onUnmounted
+} from '@vue/runtime-core'
 import { createTreeApp } from './tree-app.js'
+
+// One identity per visible visit. Old promises stay stale after A -> B -> A.
+export function useActivationScope() {
+  const instance = getCurrentInstance()
+  if (!instance) throw Error('useActivationScope requires component setup')
+  // A child created after its parent was cached missed the deactivation hook.
+  // These instance fields are specific to the pinned Vue runtime.
+  let seen = true
+  for (let node = instance; node; node = node.parent) {
+    if (node.isDeactivated) { seen = false; break }
+  }
+  const state = shallowRef({ active:seen, revision:0 })
+  let disposed = false
+  function hide() {
+    if (state.value.active) state.value = { active:false, revision:state.value.revision }
+  }
+  onDeactivated(hide)
+  onActivated(() => {
+    // KeepAlive also calls this on initial mount, after setup has run.
+    if (disposed || state.value.active) return
+    const revision = seen ? state.value.revision + 1 : 0
+    seen = true
+    state.value = { active:true, revision }
+  })
+  onScopeDispose(() => { disposed = true; hide() })
+  return {
+    get active() { return state.value.active },
+    get revision() { return state.value.revision },
+    capture() {
+      const visit = state.value
+      return () => visit.active && state.value === visit
+    }
+  }
+}
 
 // Bridge an individual value/input component without changing model semantics globally.
 export function valueModel(component) {
