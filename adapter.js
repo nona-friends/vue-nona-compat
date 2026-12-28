@@ -1,13 +1,203 @@
-import { h, onUnmounted, reactive, shallowRef, triggerRef } from '@vue/runtime-core'
+import { h, cloneVNode, Fragment, Comment, Text, mergeProps, onScopeDispose, onUnmounted, reactive, shallowRef, triggerRef } from '@vue/runtime-core'
 import { createTreeApp } from './tree-app.js'
 
+// Bridge an individual value/input component without changing model semantics globally.
+export function valueModel(component) {
+  return {
+    inheritAttrs:false, props:['modelValue'], emits:['update:modelValue'],
+    setup(props, {attrs, emit, slots}) {
+      const onInput = value => emit('update:modelValue', value)
+      return () => h(component, mergeProps(attrs, {value:props.modelValue, onInput}), slots)
+    }
+  }
+}
+
+// Limited bridge for trusted render(h, {props}) modules with flat vnode data.
+export function functionalRender(component) {
+  const {functional, render, ...options} = component
+  if (!functional || typeof render !== 'function') throw TypeError('Expected a functional render component')
+  function create(type, data, children) {
+    if (!data || Array.isArray(data) || typeof data !== 'object') {
+      return h(type, null, children === undefined ? data : children)
+    }
+    for (const name of Object.keys(data)) {
+      if (!['class','key','attrs','props'].includes(name)) throw TypeError('Unsupported vnode data '+name)
+    }
+    const args = { ...data.attrs, ...data.props }
+    if ('innerHTML' in args || 'outerHTML' in args) throw TypeError('Unsupported markup')
+    if ('class' in data) args.class = data.class
+    if ('key' in data) args.key = data.key
+    return h(type, args, children)
+  }
+  return { ...options, render() { return render.call(this, create, {props:this.$props}) } }
+}
+
 // A semantic host for components whose native representation is chosen by a projector.
-export function hostComponent(type, slots = []) {
+export function hostComponent(type, slots = [], slotProps) {
   return { inheritAttrs: false, setup(_, ctx) {
+    const renderSlot = name => slotProps
+      ? ctx.slots[name](slotProps(name, ctx.attrs))
+      : ctx.slots[name]()
     return () => h(type, ctx.attrs, [
-      ...slots.filter(name => ctx.slots[name]).map(name => h(name, {}, ctx.slots[name]())),
-      ...(ctx.slots.default?.() || [])
+      ...slots.filter(name => ctx.slots[name]).map(name => h(name, {}, renderSlot(name))),
+      ...(ctx.slots.default ? renderSlot('default') : [])
     ])
+  }}
+}
+
+// Vue's mergeProps combines listeners on the same event in declaration order.
+function invokeListeners(handlers, ...args) {
+  if (!Array.isArray(handlers)) return handlers?.(...args)
+  for (const handler of handlers) handler(...args)
+}
+
+// Keep all titles. By default only the selected panel is mounted.
+export function hostTabs({activeByTab=false} = {}) {
+  const Tab = {inheritAttrs:false, emits:activeByTab ? ['click'] : [], setup(_, {attrs, slots}) {
+    return () => h('host-tab', attrs, [
+      h('host-title', {}, slots.title?.() ?? String(attrs.title ?? '')),
+      ...(activeByTab
+        ? attrs.selected || attrs.lazy === false
+          ? [h('host-panel', {shown:attrs.selected}, slots.default?.() ?? [])] : []
+        : attrs.selected ? slots.default?.() ?? [] : [])
+    ])
+  }}
+  const Tabs = {inheritAttrs:false, emits:['input','update:modelValue'], setup(_, {attrs, slots, emit}) {
+    let local = shallowRef(0), generation = 0
+    onScopeDispose(() => { generation++ })
+    return () => {
+      const list = [], current = ++generation
+      function collect(nodes) {
+        for (const node of nodes) {
+          if (node.type === Fragment) collect(node.children)
+          else if (node.type === Tab) list.push(node)
+          else if (node.type !== Comment && !(node.type === Text && !node.children.trim())) {
+            throw TypeError('Expected a Tab in Tabs')
+          }
+        }
+      }
+      collect(slots.default?.() ?? [])
+      const enabled = index => Number.isInteger(index) && index >= 0 && index < list.length &&
+        ![true,''].includes(list[index].props?.disabled)
+      const model = 'modelValue' in attrs, controlled = model || 'value' in attrs
+      const value = activeByTab ? list.findIndex(t => [true,''].includes(t.props?.active)) :
+        model ? attrs.modelValue : controlled ? attrs.value :
+        enabled(local.value) ? local.value : list.findIndex((_,i) => enabled(i))
+      function onSelect(index) {
+        if (generation !== current || index === value || !enabled(index)) return
+        if (activeByTab) return invokeListeners(list[index].props?.onClick)
+        if (!controlled) local.value = index
+        emit(model ? 'update:modelValue' : 'input', index)
+      }
+      return h('host-tabs', {...attrs, value, onSelect}, [
+        ...list.map((tab,i) => cloneVNode(tab, {selected:i===value})),
+        ...(slots['toolbar-end']?.() ?? [])
+      ])
+    }
+  }}
+  return {Tabs,Tab}
+}
+
+// Preserve an explicit null option before the renderer removes null-valued props.
+export function hostListbox({notifySelect=false} = {}) {
+  return {inheritAttrs:false, emits:['select','update:modelValue','shown'], setup(_, {attrs, slots, emit, expose}) {
+    let generation = 0, disposed = false
+    const disabled = () => disposed || attrs.disabled === true || attrs.disabled === ''
+    const open = () => { if (!disabled()) emit('shown') }
+    expose({open})
+    onScopeDispose(() => { disposed = true; generation++ })
+    return () => {
+      const current = ++generation
+      const {items, multiple} = attrs
+      const multi = multiple === '' || multiple === true
+      const model = 'modelValue' in attrs
+      const value = model ? attrs.modelValue : attrs.selected
+      if (multi && value != null && !Array.isArray(value)) throw TypeError('Expected an array of selected values')
+      const selectedValues = multi ? [...(value ?? [])] : value === undefined ? [] : [value]
+      function onChoose(index) {
+        if (generation !== current || !Number.isInteger(index) || index < 0 || index >= items.length) return
+        const item = items[index]
+        if (!item || item.disabled || disabled()) return
+        const chosen = item.value
+        const active = selectedValues.includes(chosen)
+        if (chosen === undefined || (!multi && active)) return
+        const next = !multi ? chosen : active ? selectedValues.filter(v=>v!==chosen) : [...selectedValues,chosen]
+        emit(model ? 'update:modelValue' : 'select', next)
+        if (notifySelect && model && !disposed) emit('select', next)
+      }
+      return h('host-listbox', {...attrs, selectedValues, onChoose,
+        onShown:() => { if (current === generation) open() }}, [
+        ...(slots.default?.() ?? []),
+        ...(slots.footer ? [h('footer',{},slots.footer())] : [])
+      ])
+    }
+  }}
+}
+
+// Build semantic, keyed rows for a projector. Layout stays in the native view.
+export function hostTable({rowKey=item=>item.id,localPaging=false,localSort=false,
+  sortValue=(item,key)=>item[key]} = {}) {
+  return {inheritAttrs:false, setup(_, {attrs, slots}) {
+    const expanded = new WeakMap()
+    const order = shallowRef({sortBy:undefined,sortDesc:false})
+    return () => {
+      const fields = attrs.fields.map(f => typeof f === 'string' ? {key:f} : f)
+      const props = {fields}
+      let rows = attrs.items
+      if (attrs.onSortChanged) {
+        const sortBy = attrs.sortBy ?? attrs['sort-by']
+        const sortDesc = Boolean(attrs.sortDesc ?? attrs['sort-desc'])
+        Object.assign(props, {sortBy, sortDesc, onSort(key) {
+          if (fields.some(f => f.key===key && f.sortable)) {
+            invokeListeners(attrs.onSortChanged, {sortBy:key, sortDesc:key===sortBy && !sortDesc})
+          }
+        }})
+      } else if (localSort) {
+        const {sortBy,sortDesc} = order.value
+        const sortable = key => fields.some(f => f.key===key && f.sortable)
+        if (sortable(sortBy)) {
+          const pairs = rows.map(item=>({item,value:sortValue(item,sortBy)}))
+          const numeric = pairs.every(row=>Number.isFinite(row.value))
+          if (!numeric) for (const row of pairs) row.value = String(row.value ?? '')
+          pairs.sort(({value:x},{value:y}) => {
+            return (x < y ? -1 : x > y ? 1 : 0) * (sortDesc ? -1 : 1)
+          })
+          rows = pairs.map(row=>row.item)
+        }
+        Object.assign(props, {sortBy,sortDesc,onSort(key) {
+          if (sortable(key)) order.value = {sortBy:key,sortDesc:key===sortBy && !sortDesc}
+        }})
+      }
+      if (localPaging) {
+        const page = Number(attrs.currentPage ?? attrs['current-page'] ?? 1)
+        const perPage = Number(attrs.perPage ?? attrs['per-page'])
+        if (![page,perPage].every(n=>Number.isSafeInteger(n) && n>0))
+          throw RangeError('Expected a positive table page and page size')
+        const offset = (page-1)*perPage
+        Object.assign(props, {page,perPage,totalRows:rows.length})
+        rows = rows.slice(offset,offset+perPage)
+      }
+      return h('host-table', props, rows.map((item,index) => {
+        const key = rowKey(item,index)
+        if (key == null) throw Error('Missing table row key at '+index)
+        let details
+        if (slots['row-details']) {
+          if (!expanded.has(item)) expanded.set(item, shallowRef(Boolean(item._showDetails)))
+          const open = expanded.get(item)
+          details = {detailsShowing:open.value, toggleDetails:() => { open.value = !open.value }}
+        }
+        const cells = fields.map(field => {
+          const value = item[field.key]
+          const slot = slots['cell('+field.key+')'] || slots['cell()']
+          return h('host-cell', {key:field.key,field},
+            slot ? slot({item,field,index,value,...details}) : String(value ?? ''))
+        })
+        if (details?.detailsShowing) {
+          cells.push(h('host-details', {}, slots['row-details']({item,index,...details})))
+        }
+        return h('host-row', {key,item,index}, cells)
+      }))
+    }
   }}
 }
 
@@ -27,11 +217,11 @@ export function readText(root) {
 }
 
 // Render the logical component through the same runtime as the native shell.
-export function projectComponent(component, { configure, render, onCommit, dispose }) {
+export function projectComponent(component, { rootProps, configure, render, onCommit, dispose }) {
   return { setup() {
     const current = shallowRef(null)
     let instance
-    const logical = createTreeApp(component, { configure, dispose, commit(root) {
+    const logical = createTreeApp(component, { rootProps, configure, dispose, commit(root) {
       if (current.value === root) triggerRef(current)
       else current.value = root
       if (instance) onCommit?.(instance, root)
@@ -45,34 +235,231 @@ export function projectComponent(component, { configure, render, onCommit, dispo
 
 // Small opt-in query bindings. Transport, document loading and cache belong to the app.
 export function bindQueries(vm, client, specs) {
-  const cleanup = []
+  const cleanup = new Set()
   const queries = client.queries || (client.queries = {})
+  const evaluate = f => typeof f === 'function' ? f.call(vm) : f
+  function listen(spec, ready, deliver, fallback) {
+    if (!client.subscribe) return () => {}
+    const params = () => {
+      const generation = ready()
+      if (!generation || evaluate(spec.skip)) return null
+      const args = {query:evaluate(spec.document ?? spec.query), variables:evaluate(spec.variables) || {}}
+      if (Object.hasOwn(spec,'context')) args.context = evaluate(spec.context)
+      return { generation, args }
+    }
+    // Retire a stream as soon as its own inputs change. Only reconnect once
+    // per update, including a switch back to the original parameters.
+    const inputs = shallowRef(null)
+    const stopInputs = vm.$watch(params, current => { inputs.value = current },
+      {immediate:true, deep:true, flush:'sync'})
+    const unwatch = vm.$watch(() => inputs.value, (current, _, onCleanup) => {
+      if (!current) return
+      const { generation, args } = current
+      let live = true, subscription
+      const valid = () => live && current === inputs.value && generation === ready()
+      const error = reason => {
+        if (!valid()) return
+        const handler = spec.onError || spec.error || fallback
+        if (!handler) throw reason
+        handler.call(vm, reason)
+      }
+      const close = () => {
+        if (typeof subscription === 'function') subscription()
+        else subscription?.unsubscribe()
+      }
+      onCleanup(() => { live = false; close() })
+      try {
+        subscription = client.subscribe(args).subscribe({
+          next(event) {
+            if (!valid()) return
+            try { deliver(event, args.variables, args.query, valid) }
+            catch (reason) { error(reason) }
+          },
+          error
+        })
+        if (!live) close()
+      } catch (reason) { error(reason) }
+    }, {immediate:true})
+    const release = () => {
+      if (!cleanup.delete(release)) return
+      stopInputs()
+      unwatch()
+    }
+    cleanup.add(release)
+    return release
+  }
   for (const key of Object.keys(specs)) {
-    const option = specs[key]
-    const evaluate = f => typeof f === 'function' ? f.call(vm) : f
-    const params = () => evaluate(option.skip) ? null :
-      {query:evaluate(option.query), variables:evaluate(option.variables) || {}}
+    if (key === '$subscribe') {
+      for (const spec of Object.values(specs[key])) {
+        listen(spec, () => true, event => spec.result?.call(vm, event))
+      }
+      continue
+    }
+    // Resolve the factory once per binding. Reactive inputs belong in its callbacks.
+    const option = evaluate(specs[key])
+    const delay = option.debounce ?? 0
+    if (!Number.isFinite(delay) || delay < 0 || delay > 2147483647) throw RangeError('Invalid debounce interval')
+    const watchVariables = typeof option.variables === 'function'
+    const watchDocument = typeof option.query === 'function' || typeof option.context === 'function'
+    let cancelDelay
+    const params = () => {
+      if (evaluate(option.skip)) return null
+      const args = {query:evaluate(option.query), variables:evaluate(option.variables) || {}}
+      for (const name of ['errorPolicy', 'fetchPolicy', 'context', 'client']) {
+        if (Object.hasOwn(option, name)) args[name] = evaluate(option[name])
+      }
+      return args
+    }
     let version = 0
     let stopped = false
-    const handle = reactive({loading:false, refetch:() => execute(params())})
+    const ready = shallowRef(0)
+    let previous, activeQuery, continuation, hasResult = false
+    function publish(result) {
+      // A rejected transformation must not replace the page used by live updates.
+      const data = result.data
+      if (!option.manual) vm[key] = option.update ? option.update.call(vm, data) : data[key]
+      continuation = undefined
+      previous = data
+      option.result?.call(vm, result)
+    }
+    function subscribeToMore(spec) {
+      if (stopped) return () => {}
+      return listen(spec, () => ready.value, (subscriptionData, variables, subscription, valid) => {
+        const data = spec.updateQuery
+          ? spec.updateQuery.call(vm, previous, { subscriptionData, variables })
+          : client.mergeSubscription?.(previous, {subscriptionData, variables, subscription,
+            query:activeQuery.query, queryVariables:activeQuery.variables})
+        if (valid() && data !== undefined && data !== previous) publish({data})
+      }, option.error)
+    }
+    if (option.subscribeToMore) {
+      for (const spec of [].concat(option.subscribeToMore)) subscribeToMore(spec)
+    }
+    let overrides = {}
+    const inputs = shallowRef()
+    function refetch(variables) {
+      if (stopped) return
+      const args = params()
+      // This explicit request already includes any inputs queued for this turn.
+      if (inputs.value) inputs.value.handled = true
+      if (args) {
+        overrides = { ...overrides, ...variables }
+        args.variables = { ...args.variables, ...overrides }
+      }
+      return execute(args)
+    }
+    // One continuation per published result. A refresh or live update supersedes it.
+    function fetchMore({variables, query, updateQuery} = {}) {
+      if (stopped || !ready.value) return Promise.resolve()
+      if (continuation) return continuation.promise
+      if (!updateQuery && !client.mergePage) {
+        return Promise.reject(TypeError('Expected updateQuery or a transport mergePage hook'))
+      }
+      const args = {...activeQuery, query:query ?? activeQuery.query,
+        variables:{...activeQuery.variables,...variables}}
+      const request = continuation = {}
+      request.promise = (async () => {
+        let publishing = false
+        try {
+          const result = await client.query(args)
+          if (request !== continuation) return
+          const info = {fetchMoreResult:result.data, variables:args.variables}
+          const data = updateQuery ? updateQuery.call(vm, previous, info)
+            : client.mergePage(previous, {...info, query:activeQuery.query, queryVariables:activeQuery.variables})
+          if (request === continuation && data !== undefined) {
+            publishing = true
+            publish({...result,data})
+          }
+          return result
+        } catch (error) {
+          if (!publishing && request !== continuation) return
+          if (!option.error) throw error
+          option.error.call(vm, error)
+        } finally {
+          if (request === continuation) continuation = undefined
+        }
+      })()
+      return request.promise
+    }
+    let detach, requestedInterval
+    const interval = () => requestedInterval ?? evaluate(option.pollInterval) ?? 0
+    function observe(args) {
+      detach?.()
+      detach = undefined
+      if (!args || !client.observe || stopped) return
+      let valid = false
+      const release = client.observe({...args, pollInterval:interval()}, () => {
+        if (valid && !stopped) return execute(args, true)
+      })
+      // A synchronous initial emission is covered by the query below.
+      valid = true
+      detach = () => {
+        valid = false
+        if (typeof release === 'function') release()
+        else release?.unsubscribe()
+      }
+    }
+    function startPolling(ms) {
+      if (stopped) return
+      if (!Number.isFinite(ms) || ms < 0) throw RangeError('Invalid polling interval')
+      requestedInterval = ms
+      observe(activeQuery)
+    }
+    const handle = reactive({loading:false, refetch, fetchMore, subscribeToMore, startPolling, stopPolling:() => startPolling(0)})
     function loading(value) {
       if (handle.loading === value) return
       handle.loading = value
       option.watchLoading?.call(vm, value, value ? 1 : -1)
     }
-    async function execute(args) {
-      if (stopped) return
+    function invalidate() {
       const ticket = ++version
-      loading(Boolean(args))
-      if (!args) return
+      cancelDelay?.()
+      cancelDelay = undefined
+      continuation = undefined
+      ready.value = 0
+      activeQuery = undefined
+      return ticket
+    }
+    async function execute(args, keepObservation = false, defer = false) {
+      if (stopped) return
+      const ticket = invalidate()
+      activeQuery = defer ? undefined : args
+      // A notification for the same query keeps its published content alive.
+      // Toggling a loading branch here could discard a child's pending emit.
+      if (!keepObservation) {
+        previous = undefined
+        hasResult = false
+      }
+      loading(Boolean(args) && !hasResult)
+      // A synchronous watchLoading callback can refetch with new variables.
+      // Leave the new request's timer and observer in place.
+      if (ticket !== version) return
       try {
+        if (defer) {
+          // A superseded watcher must settle even when its timer never fires.
+          await new Promise(resolve => {
+            const timer = setTimeout(resolve, delay)
+            cancelDelay = () => { clearTimeout(timer); resolve() }
+          })
+          if (ticket !== version) return
+          cancelDelay = undefined
+          activeQuery = args
+        }
+        if (!keepObservation) observe(args)
+        if (!args || ticket !== version) return
         const result = await client.query(args)
         if (ticket !== version) return
-        if (!option.manual) vm[key] = option.update ? option.update.call(vm, result.data) : result.data[key]
-        option.result?.call(vm, result)
+        publish(result)
+        if (ticket === version) {
+          hasResult = true
+          ready.value = ticket
+        }
         return result
       } catch (error) {
         if (ticket !== version) return
+        // A failed notification leaves the last result on screen. Rebind its
+        // streams and enable paging under the new ticket, even after overlaps.
+        if (keepObservation && hasResult) ready.value = ticket
         if (!option.error) throw error
         option.error.call(vm, error)
       } finally {
@@ -80,14 +467,90 @@ export function bindQueries(vm, client, specs) {
       }
     }
     queries[key] = handle
-    const unwatch = vm.$watch(params, execute, { immediate:true, deep:true })
-    cleanup.push(() => {
+    if (client.observe && typeof option.pollInterval === 'function') {
+      cleanup.add(vm.$watch(interval, () => {
+        if (requestedInterval === undefined) observe(activeQuery)
+      }))
+    }
+    // A reply can already be queued ahead of Vue's pre-flush. Retire it and
+    // the old observer now, but batch the next automatic request as usual.
+    const unwatchInputs = vm.$watch(params, args => {
+      overrides = {}
+      if (activeQuery || cancelDelay) {
+        invalidate()
+        observe(undefined)
+      }
+      inputs.value = {args}
+    }, {immediate:true, deep:true, flush:'sync'})
+    const unwatch = vm.$watch(() => inputs.value, (current, previousInputs) => {
+      if (current.handled) return
+      const {args} = current
+      const defer = delay > 0 && !!args && (watchVariables || (!!previousInputs?.args && watchDocument))
+      return execute(args, false, defer)
+    }, {immediate:true})
+    cleanup.add(() => {
       stopped = true
-      version++
+      invalidate()
+      observe(undefined)
+      previous = undefined
+      unwatchInputs()
       unwatch()
       loading(false)
       if (queries[key] === handle) delete queries[key]
     })
   }
-  return () => cleanup.forEach(fn => fn())
+  return () => {
+    cleanup.forEach(fn => fn())
+    cleanup.clear()
+  }
+}
+
+// Vue plugin for a shared transport. The query handles belong to the
+// component, so two mounted rows can both declare a query named "item".
+export function installQueries(app, transport) {
+  if (typeof transport?.query !== 'function') throw TypeError('Expected a query transport')
+  if ('$apollo' in app.config.globalProperties) throw Error('A query client is already installed')
+  const strategies = app.config.optionMergeStrategies
+  strategies.apollo ??= (base, local) => ({ ...base, ...local })
+  app.mixin({
+    beforeCreate() {
+      this.$apollo = { queries: Object.create(null), query: args => transport.query(args) }
+      if (typeof transport.readQuery === 'function') {
+        const defaultClient = {readQuery: args => transport.readQuery(args)}
+        this.$apollo.provider = {clients:{defaultClient}}
+      }
+      if (typeof transport.observe === 'function') {
+        this.$apollo.observe = (args,refresh) => transport.observe(args,refresh)
+      }
+      if (typeof transport.mutate === 'function') this.$apollo.mutate = args => transport.mutate(args)
+      if (typeof transport.mergePage === 'function') {
+        this.$apollo.mergePage = (data,info) => transport.mergePage(data,info)
+      }
+      if (typeof transport.subscribe === 'function') this.$apollo.subscribe = args => transport.subscribe(args)
+      if (typeof transport.mergeSubscription === 'function') {
+        this.$apollo.mergeSubscription = (data,info) => transport.mergeSubscription(data,info)
+      }
+      const added = new Map()
+      let disposed = false
+      this.$apollo.addSmartQuery = (key, option) => {
+        if (disposed) throw Error('Cannot add a query to an unmounted component')
+        if (typeof key !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_]*$/.test(key) ||
+            Object.hasOwn(this.$options.apollo || {}, key) || key in Object.prototype) {
+          throw Error('Invalid or reserved query name')
+        }
+        added.get(key)?.()
+        added.set(key, bindQueries(this, this.$apollo, {[key]:option}))
+        return this.$apollo.queries[key]
+      }
+      onScopeDispose(() => {
+        disposed = true
+        for (const stop of added.values()) stop()
+        added.clear()
+      })
+    },
+    created() {
+      const specs = this.$options.apollo
+      if (specs) onScopeDispose(bindQueries(this, this.$apollo, specs))
+    }
+  })
 }

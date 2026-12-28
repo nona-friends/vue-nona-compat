@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { h, nextTick, ref } from '@vue/runtime-core'
+import { h, mergeProps, nextTick, ref } from '@vue/runtime-core'
 import { createTestGui } from './test-gui.mjs'
 import { application } from './scene.js'
 import { compileOptions, nativeProfile } from './options.mjs'
-import { projectComponent, hostComponent, visibleNodes, readText, bindQueries } from './adapter.js'
+import { projectComponent, hostComponent, visibleNodes, readText, bindQueries, installQueries } from './adapter.js'
+import { createTreeApp } from './tree-app.js'
 
 const cfg=nativeProfile({elements:['section'], nativeEvents:true, attributes:{note:'plain'}})
 const output=compileOptions('<template><section v-show="ok" @click.stop="go" v-note="msg"/></template>','Sample.vue',cfg)
@@ -35,6 +36,47 @@ await app.applied()
 assert.equal(test.all('button')[0].props.text,'3')
 app.unmount()
 assert.equal(disposed,1)
+const scoped=createTestGui(),seen=[]
+const Scoped=hostComponent('field',['label','absent'],(slot,attrs)=>{
+ seen.push(slot)
+ return slot==='label'?{value:attrs.value}:{submit:attrs.onSubmit}
+})
+const projection=application(scoped.gui,projectComponent({
+ data:()=>({value:4}),
+ render(){return h(Scoped,{value:this.value,onSubmit:()=>this.value++},{
+  label:ctx=>String(ctx?.value),
+  default:ctx=>h('action',{onClick:ctx?.submit},'Add')
+ })}
+},{render(root){
+ const action=visibleNodes(root).find(n=>n.type==='action')
+ return h('button',{onClick:action.props.onClick},readText(root))
+}}))
+projection.mount()
+assert.equal(scoped.all('button')[0].props.text,'4 Add')
+scoped.all('button')[0].events.activate()
+for(let i=0;i<4;i++)await nextTick()
+await projection.applied()
+assert.equal(scoped.all('button')[0].props.text,'5 Add')
+assert.deepEqual(seen,['label','default','label','default'])
+projection.unmount()
+const pageHost=createTestGui(),picked=[]
+const Picker={
+ props:{title:{type:String,default:'unset'},limit:{type:Number,default:2}},
+ emits:['select'],
+ render(){return h('action',{onClick:()=>this.$emit('select',this.limit)},this.title)}
+}
+const seed=Object.freeze({title:'Choice',limit:0,onSelect:n=>picked.push(n)})
+const seeded=application(pageHost.gui,projectComponent(Picker,{
+ rootProps:seed,render(root,vm){
+  const action=visibleNodes(root).find(n=>n.type==='action')
+  return h('button',{onClick:action.props.onClick},vm.title+' '+readText(root))
+ }
+}))
+seeded.mount()
+assert.equal(pageHost.all('button')[0].props.text,'Choice Choice')
+pageHost.all('button')[0].events.activate()
+assert.deepEqual(picked,[0])
+seeded.unmount()
 const params=ref(0),calls=[],loading=[]
 let instance,stop
 const api={query(opts){return new Promise(resolve=>calls.push({opts,resolve}))}}
@@ -89,5 +131,595 @@ assert.equal(instance.value,2)
 release()
 await manual.refetch()
 assert.equal(count,3)
+const scope=ref('a'),sent=[],responses=[]
+const partial={async query(args){
+ sent.push(args)
+ return {data:{rows:[null,5]},errors:[{message:'one row unavailable'}]}
+}}
+const stopPartial=bindQueries(instance,partial,{value:{
+ query:'rows',variables:{limit:2},errorPolicy:'all',fetchPolicy:'network-only',
+ context(){return {scope:scope.value}},update:data=>data.rows.filter(Boolean)[0],
+ result:reply=>responses.push(reply.errors[0].message)
+}})
+await nextTick()
+assert.deepEqual(sent[0],{query:'rows',variables:{limit:2},errorPolicy:'all',fetchPolicy:'network-only',context:{scope:'a'}})
+assert.equal(instance.value,5)
+scope.value='b'
+await nextTick()
+await nextTick()
+assert.equal(sent[1].context.scope,'b')
+assert.deepEqual(responses,['one row unavailable','one row unavailable'])
+stopPartial()
 query.unmount()
+const instances=[],pending=[],delivered=[],showFirst=ref(true)
+const source={
+ query({query,variables}){
+  assert.equal(this,source)
+  if(query==='details')return Promise.resolve({data:42})
+  return new Promise(resolve=>pending.push({id:variables.id,resolve}))
+ }
+}
+const child={
+ props:['id'],
+ data:()=>({row:'empty',extra:''}),
+ mixins:[{apollo:{extra:{query:'details',update:data=>data}}}],
+ apollo:{row:{query:'lookup',variables(){return {id:this.id}},result(){delivered.push(this.id)}}},
+ created(){instances.push(this)},
+ render(){return h('entry',{},this.row+' '+this.extra)}
+}
+const siblings=createTreeApp({
+ render(){return h('box',{},[showFirst.value?h(child,{key:1,id:1}):null,h(child,{key:2,id:2})])}
+},{configure(app){app.use(installQueries,source)}})
+siblings.mount()
+await nextTick()
+assert.deepEqual(pending.map(x=>x.id),[1,2])
+const [a,b]=instances.map(x=>x.$apollo)
+assert.notEqual(a.queries.row,b.queries.row)
+assert.equal(a.queries.row.loading,true)
+assert.equal(instances[0].extra,42)
+assert.deepEqual(await b.query({query:'details'}),{data:42})
+const inactive=a.queries.row
+showFirst.value=false
+await siblings.applied()
+assert.equal(inactive.loading,false)
+assert.equal(a.queries.row,undefined)
+assert.equal(b.queries.row.loading,true)
+pending[0].resolve({data:{row:'late'}})
+pending[1].resolve({data:{row:'ready'}})
+await siblings.applied()
+assert.deepEqual(delivered,[2])
+assert.equal(instances[1].row,'ready')
+const last=b.queries.row.refetch()
+assert.equal(pending[2].id,2)
+pending[2].resolve({data:{row:'new'}})
+await last
+assert.equal(instances[1].row,'new')
+siblings.unmount()
+assert.deepEqual(Object.keys(b.queries),[])
+assert.equal(source.queries,undefined)
+const { valueModel } = await import('./adapter.js')
+const choice = ref(''), recorded = []
+const field = valueModel({
+ props:['value'],emits:['input'],
+ render(){return h('action',{onClick:()=>this.$emit('input',this.value+'x')},this.$slots.default({current:this.value}))}
+})
+const form=createTreeApp({render(){
+ return h(field,{modelValue:choice.value,onInput:v=>recorded.push(v),'onUpdate:modelValue':v=>choice.value=v},
+  {default:({current})=>current+'!'})
+}})
+const formVM=form.mount()
+assert.equal(readText(formVM.$el),'!')
+formVM.$el.props.onClick()
+await form.applied()
+assert.equal(readText(formVM.$el),'x!')
+choice.value='updated'
+await form.applied()
+assert.equal(readText(formVM.$el),'updated!')
+assert.deepEqual(recorded,['x'])
+form.unmount()
+console.log('PASS value/input bridge, slot forwarding and silent model updates')
+const {hostTable}=await import('./adapter.js')
+const Rows=hostTable({rowKey:obj=>obj.id})
+const items=ref([{id:'a',points:0},{id:'b',points:2}])
+const rowEvents=[]
+const grid=createTreeApp({render(){
+ return h(Rows,{items:items.value,fields:[{key:'points'},'id']},{
+  'cell(points)':({item,value,index,field})=>h('action',{onClick:()=>rowEvents.push([item.id,index,field.key,value])},String(value))
+ })
+}})
+const tableVM=grid.mount()
+const body=()=>visibleNodes(tableVM.$el).filter(n=>n.type==='host-row')
+const firstRow=body()[0]
+assert.equal(readText(firstRow),'0 a')
+items.value.reverse()
+await grid.applied()
+assert.equal(body()[1],firstRow)
+visibleNodes(firstRow).find(n=>n.type==='action').props.onClick()
+assert.deepEqual(rowEvents,[['a',1,'points',0]])
+items.value=[]
+await grid.applied()
+assert.equal(body().length,0)
+grid.unmount()
+console.log('PASS table scoped cells, missing slot, zero value, keyed reorder and refreshed index')
+const object=Object.freeze({id:7,title:'Read only',_showDetails:true})
+const list=ref([object,{id:8,title:'Second'}])
+const detailsTree=createTreeApp({render(){
+ return h(Rows,{items:list.value,fields:['title']},{
+  'cell(title)':({toggleDetails,detailsShowing})=>h('toggle',{onClick:toggleDetails},detailsShowing?'close':'open'),
+  'row-details':({item,index})=>h('more',null,index+' '+item.title)
+ })
+}})
+const detailsVM=detailsTree.mount()
+const shown=()=>visibleNodes(detailsVM.$el).filter(n=>n.type==='host-details').map(readText)
+const toggle=async index=>{
+ visibleNodes(detailsVM.$el).filter(n=>n.type==='toggle')[index].props.onClick()
+ await detailsTree.applied()
+}
+assert.deepEqual(shown(),['0 Read only'])
+await toggle(1)
+assert.deepEqual(shown(),['0 Read only','1 Second'])
+list.value.reverse();await detailsTree.applied()
+await toggle(1)
+assert.deepEqual(shown(),['0 Second'])
+assert.equal(object._showDetails,true)
+list.value=[{id:8,title:'Replacement',_showDetails:false}];await detailsTree.applied()
+assert.deepEqual(shown(),[])
+detailsTree.unmount()
+console.log('PASS row detail slots, independent expansion, immutable inputs and refreshed data')
+const sorts=[]
+const selection=ref({sortBy:'title',sortDesc:false})
+const sortable=createTreeApp({render(){
+ return h(Rows,{items:[{id:4}],fields:[{key:'title',sortable:true},{key:'rank',sortable:true},'id'],
+  'sort-by':selection.value.sortBy,'sort-desc':selection.value.sortDesc,
+  onSortChanged:s=>{sorts.push(s);selection.value=s}})
+}})
+const ordered=sortable.mount()
+for(const key of ['title','title','unknown','id','rank']){
+ ordered.$el.props.onSort(key)
+ await sortable.applied()
+}
+assert.deepEqual(sorts,[{sortBy:'title',sortDesc:true},{sortBy:'title',sortDesc:false},{sortBy:'rank',sortDesc:false}])
+assert.equal(ordered.$el.props.sortBy,'rank')
+assert.equal(ordered.$el.props.sortDesc,false)
+sortable.unmount()
+console.log('PASS controlled column sorting and rejection of unknown or fixed columns')
+const pageNumber=ref(2)
+const localRows=hostTable({localPaging:true,localSort:true})
+const fixtures=Object.freeze([{id:1,n:4},{id:2,n:10},{id:3,n:4},{id:4,n:1},{id:5,n:30}])
+const localTree=createTreeApp({render(){return h(localRows,{items:fixtures,
+  fields:['id',{key:'n',sortable:true}],'current-page':pageNumber.value,perPage:2},
+  {'cell(n)':({index,item})=>h('x',{},index+'='+item.n)})}})
+const localVM=localTree.mount(),localTable=()=>localVM.$el
+const slice=()=>localTable().children.map(n=>[n.props.item.id,n.props.index,readText(n)])
+assert.deepEqual(slice(),[[3,0,'3 0=4'],[4,1,'4 1=1']])
+assert.equal(localTable().props.totalRows,5)
+const savedNode=localTable().children[0]
+localTable().props.onSort('n')
+await localTree.applied()
+assert.equal(localTable().children[0],savedNode)
+assert.deepEqual(slice().map(r=>r[0]),[3,2])
+localTable().props.onSort('id')
+await localTree.applied()
+assert.equal(localTable().props.sortBy,'n')
+localTable().props.onSort('n')
+pageNumber.value=1
+await localTree.applied()
+assert.deepEqual(slice().map(r=>r[0]),[5,2])
+assert.equal(localTable().props.sortDesc,true)
+pageNumber.value=3
+await localTree.applied()
+assert.deepEqual(slice(),[[4,0,'4 0=1']])
+pageNumber.value=4
+await localTree.applied()
+assert.deepEqual(slice(),[])
+localTree.unmount()
+const passthrough=createTreeApp({render(){return h(Rows,{items:fixtures,currentPage:2,perPage:2,fields:['id']})}})
+assert.equal(passthrough.mount().$el.children.length,5)
+passthrough.unmount()
+const controlled=createTreeApp({render(){return h(localRows,{items:fixtures,perPage:2,
+  fields:[{key:'n',sortable:true}],sortBy:'n',onSortChanged:change=>sorts.push(change)})}})
+const head=controlled.mount()
+head.$el.props.onSort('n')
+await controlled.applied()
+assert.deepEqual(sorts.at(-1),{sortBy:'n',sortDesc:true})
+assert.deepEqual(head.$el.children.map(n=>n.props.item.id),[1,2])
+controlled.unmount()
+for(const perPage of [undefined,0,1.5,-1]){
+  const render=localRows.setup({}, {attrs:{items:fixtures,perPage,fields:['id']},slots:{}})
+  assert.throws(render,/positive table page/)
+}
+console.log('PASS optional local sort before paging, stable ties, page indices and immutable items')
+let conversions=0
+const durations=hostTable({localSort:true,localPaging:true,sortValue:(item,key)=>{
+  conversions++
+  return key==='duration'?item.ms:item[key]
+}})
+const durationRows=[{id:1,duration:'1 min',ms:60000},{id:2,duration:'15 s',ms:15000},
+  {id:3,duration:'2 min',ms:120000}]
+const durationTree=createTreeApp({render(){return h(durations,{items:durationRows,
+  fields:[{key:'duration',sortable:true}],perPage:2})}})
+const durationVM=durationTree.mount()
+assert.equal(conversions,0)
+durationVM.$el.props.onSort('duration')
+await durationTree.applied()
+assert.deepEqual(durationVM.$el.children.map(readText),['15 s','1 min'])
+assert.equal(conversions,3)
+durationTree.unmount()
+console.log('PASS one local sort conversion per row, independent of visible text')
+console.log('PASS independent query scopes, mixin options, imperative query, refresh and disposal')
 console.log('PASS projected slots, visibility, events, query skip, stale result and disposal')
+
+const pendingFactory=[],owners=[]
+const factoryTree=createTreeApp({
+  props:['kind'], data:()=>({page:1,items:[]}),
+  apollo:{items(){
+    owners.push(this.kind)
+    return {
+      query:this.kind,
+      variables(){return {page:this.page}},
+      update(data){return data.rows.map(x=>this.kind+'-'+x)}
+    }
+  }},
+  render(){return h('list',{},this.items.join(','))}
+},{rootProps:{kind:'books'},configure(app){
+  app.use(installQueries,{query(args){return new Promise(resolve=>pendingFactory.push({args,resolve}))}})
+}})
+const factoryVM=factoryTree.mount()
+assert.deepEqual(owners,['books'])
+factoryVM.page=2
+await nextTick()
+assert.deepEqual(pendingFactory.map(x=>x.args),[
+  {query:'books',variables:{page:1}}, {query:'books',variables:{page:2}}
+])
+pendingFactory[1].resolve({data:{rows:['a']}})
+await factoryTree.applied()
+pendingFactory[0].resolve({data:{rows:['late']}})
+await factoryTree.applied()
+assert.equal(readText(factoryVM.$el),'books-a')
+assert.deepEqual(owners,['books'])
+factoryVM.page=3
+await nextTick()
+factoryTree.unmount()
+pendingFactory[2].resolve({data:{rows:['disposed']}})
+await nextTick()
+assert.deepEqual(factoryVM.items,['books-a'])
+assert.equal(factoryVM.$apollo.queries.items,undefined)
+console.log('PASS per-component query factories, reactive variables and stale responses')
+
+{
+ const {hostTabs}=await import('./adapter.js')
+ const {Fragment,Comment}=await import('@vue/runtime-core')
+ const {Tabs,Tab}=hostTabs()
+ const selected=ref(0),items=ref(['A','B','C']),events=[],life=[]
+ const Pane={props:['label'],mounted(){life.push('+'+this.label)},unmounted(){life.push('-'+this.label)},
+  render(){return h('text',{},'pane '+this.label)}}
+ const panels=()=>[h(Comment),h(Fragment,null,[h(Fragment,null,items.value.map(label=>
+  h(Tab,{key:label,disabled:label==='C'},{title:()=>label,default:()=>h(Pane,{label})})))])]
+ const controlled=createTreeApp({render(){return h(Tabs,{value:selected.value,onInput:i=>events.push(i)},{
+  default:panels,'toolbar-end':()=>h('action',{},'Add')
+ })}})
+ const view=controlled.mount()
+ assert.deepEqual(life,['+A'])
+ assert.equal(readText(view.$el),'A pane A B C Add')
+ const select=view.$el.props.onSelect
+ for(const i of [-1,0,0.5,'1',2,3,1])select(i)
+ await controlled.applied()
+ assert.deepEqual(events,[1])
+ assert.deepEqual(life,['+A'])
+ selected.value=1
+ await controlled.applied()
+ assert.deepEqual(life,['+A','-A','+B'])
+ assert.equal(readText(view.$el),'A B pane B C Add')
+ items.value=['C','B','A']
+ await controlled.applied()
+ assert.deepEqual(life,['+A','-A','+B'])
+ select(1)
+ view.$el.props.onSelect(0)
+ assert.deepEqual(events,[1])
+ const latest=view.$el.props.onSelect
+ controlled.unmount()
+ latest(2)
+ assert.deepEqual(events,[1])
+ items.value=['A','B','C']
+ const lazy=createTreeApp({render(){return h(Tabs,{},panels)}})
+ const local=lazy.mount()
+ local.$el.props.onSelect(1)
+ await lazy.applied()
+ assert.equal(local.$el.props.value,1)
+ assert.equal(readText(local.$el),'A B pane B C')
+ items.value=['A']
+ await lazy.applied()
+ assert.equal(readText(local.$el),'A pane A')
+ lazy.unmount()
+ items.value=['A','B','C']
+ const model=createTreeApp({render(){return h(Tabs,{modelValue:selected.value,
+  'onUpdate:modelValue':i=>{events.push(i);selected.value=i}},panels)}})
+ const modern=model.mount()
+ modern.$el.props.onSelect(0)
+ await model.applied()
+ assert.deepEqual(events,[1,0])
+ assert.equal(readText(modern.$el),'A pane A B C')
+ model.unmount()
+ console.log('PASS lazy tab slots, keyed panes, controlled and local selection, stale input')
+}
+
+{
+ const {hostListbox}=await import('./adapter.js')
+ const List=hostListbox()
+ const items=[{value:null},{value:0},{value:false},{value:'fixed',disabled:true}]
+ const choice=ref(null),events=[]
+ const tree=createTreeApp({render(){return h(List,{
+   modelValue:choice.value,items,'onUpdate:modelValue':value=>{events.push(value);choice.value=value}
+ },{footer:()=>h('action',{},'More')})}})
+ const vm=tree.mount()
+ assert.deepEqual(vm.$el.props.selectedValues,[null])
+ assert.equal(readText(vm.$el),'More')
+ const stale=vm.$el.props.onChoose
+ for(const index of [0,4,-1,0.5,'1',3,1])stale(index)
+ await tree.applied()
+ assert.deepEqual(vm.$el.props.selectedValues,[0])
+ stale(2)
+ vm.$el.props.onChoose(0)
+ await tree.applied()
+ assert.deepEqual(events,[0,null])
+ assert.deepEqual(vm.$el.props.selectedValues,[null])
+ choice.value=false
+ await tree.applied()
+ assert.deepEqual(vm.$el.props.selectedValues,[false])
+ const closed=vm.$el.props.onChoose
+ tree.unmount()
+ closed(1)
+ assert.deepEqual(events,[0,null])
+ const initial=Object.freeze([null])
+ const many=createTreeApp({render(){return h(List,{items,selected:initial,multiple:'',onSelect:v=>events.push(v)})}})
+ const box=many.mount()
+ box.$el.props.onChoose(1)
+ box.$el.props.onChoose(0)
+ assert.deepEqual(events.slice(-2),[[null,0],[]])
+ assert.deepEqual(initial,[null])
+ many.unmount()
+ const empty=createTreeApp({render(){return h(List,{items})}})
+ assert.deepEqual(empty.mount().$el.props.selectedValues,[])
+ empty.unmount()
+ console.log('PASS listbox null vs absent, zero, false, multiple, stale callbacks and disabled options')
+}
+
+{
+ const filter=ref('a'),pages=[],published=[],errors=[]
+ let notify
+ const transport={
+  query:args=>new Promise((resolve,reject)=>pages.push({args,resolve,reject})),
+  subscribe:()=>({subscribe:({next})=>{notify=next;return {unsubscribe(){}}}}),
+  mergePage:(prev,{fetchMoreResult,variables,query})=>{
+   assert.equal(query,'items')
+   assert.equal(variables.cursor,2)
+   return {rows:[...prev.rows,...fetchMoreResult.rows]}
+  }
+ }
+ const tree=createTreeApp({
+  data:()=>({rows:[]}),
+  apollo:{rows:{query:'items',client:'records',variables:()=>({category:filter.value,limit:2}),
+   result:({data})=>published.push(data.rows),error:e=>errors.push(e.message),
+   subscribeToMore:{document:'live',updateQuery:(_,info)=>info.subscriptionData.data}}},
+  render(){return h('text',{},this.rows.join(','))}
+ },{configure:app=>installQueries(app,transport)})
+ const vm=tree.mount(),handle=vm.$apollo.queries.rows
+ const answer=(i,...rows)=>pages[i].resolve({data:{rows}})
+ answer(0,1,2)
+ await tree.applied()
+ assert.equal(typeof handle.fetchMore,'function')
+ const more=()=>handle.fetchMore({variables:{cursor:2}})
+ const first=more()
+ const again=more()
+ assert.equal(pages.length,2)
+ assert.deepEqual(pages[1].args,{query:'items',client:'records',variables:{category:'a',limit:2,cursor:2}})
+ assert.equal(handle.loading,false)
+ answer(1,3,4)
+ await Promise.all([first,again])
+ assert.deepEqual(vm.rows,[1,2,3,4])
+ const extra=handle.fetchMore({variables:{cursor:4},query:'next',
+  updateQuery:(prev,{fetchMoreResult,variables})=>{
+   assert.equal(variables.category,'a')
+   return {rows:prev.rows.concat(fetchMoreResult.rows)}
+  }})
+ assert.equal(pages[2].args.query,'next')
+ answer(2,5)
+ await extra
+ assert.deepEqual(vm.rows,[1,2,3,4,5])
+ const stale=more()
+ filter.value='b'
+ await nextTick()
+ answer(4,6,7)
+ await nextTick()
+ answer(3,99)
+ await stale
+ assert.deepEqual(vm.rows,[6,7])
+ const racing=more()
+ notify({data:{rows:[8]}})
+ answer(5,99)
+ await racing
+ const failed=more()
+ pages[6].reject(Error('retry'))
+ await failed
+ assert.deepEqual(errors,['retry'])
+ const superseded=more()
+ const refreshed=handle.refetch({limit:4})
+ answer(8,9,10)
+ await refreshed
+ answer(7,99)
+ await superseded
+ const late=more()
+ assert.equal(pages[9].args.variables.limit,4)
+ tree.unmount()
+ answer(9,99)
+ await late
+ await more()
+ assert.equal(pages.length,10)
+ assert.deepEqual(published,[[1,2],[1,2,3,4],[1,2,3,4,5],[6,7],[8],[9,10]])
+ console.log('PASS cursor continuation, named client, merge, coalescing, stale filter, refresh, event, cleanup')
+}
+
+{
+ const {hostTabs}=await import('./adapter.js')
+ const {Tabs,Tab}=hostTabs({activeByTab:true})
+ const selected=ref('B'),visited=ref(new Set(['B'])),live=[],clicks=[]
+ const Pane={props:['label'],mounted(){live.push(this.label)},beforeUnmount(){live.splice(live.indexOf(this.label),1)},
+  render(){return h('text',{},'pane '+this.label)}}
+ const items=ref(['A','B','C','D'])
+ const tree=createTreeApp({render(){return h(Tabs,{},()=>items.value.map(name=>h(Tab,{
+  key:name,title:name,active:selected.value===name,lazy:name==='C'||!visited.value.has(name),disabled:name==='D',
+  onClick(){clicks.push(name);visited.value.add(name);selected.value=name}
+ },()=>h(Pane,{label:name}))))}})
+ const vm=tree.mount()
+ await tree.applied()
+ assert.equal(vm.$el.props.value,1)
+ assert.deepEqual(live,['B'])
+ const stale=vm.$el.props.onSelect
+ stale(3)
+ stale(1)
+ stale(0)
+ await tree.applied()
+ assert.deepEqual(live,['B','A'])
+ assert.equal(readText(vm.$el),'A pane A B C D')
+ stale(2)
+ vm.$el.props.onSelect(2)
+ await tree.applied()
+ assert.deepEqual(live,['B','A','C'])
+ items.value=['C','B','A','D']
+ await tree.applied()
+ assert.equal(vm.$el.props.value,0)
+ assert.equal(readText(vm.$el),'C pane C B A D')
+ vm.$el.props.onSelect(1)
+ await tree.applied()
+ assert.deepEqual(live,['B','A'])
+ assert.deepEqual(clicks,['A','C','B'])
+ tree.unmount()
+ assert.deepEqual(live,[])
+ console.log('PASS per-tab active state, keyed retained content and lazy disposal')
+}
+
+{
+ const {Tabs,Tab}=(await import('./adapter.js')).hostTabs({activeByTab:true})
+ const selected=ref(0), events=[]
+ const tabs=createTreeApp({render(){return h(Tabs,{},()=>['A','B','C'].map((title,i)=>
+  h(Tab,mergeProps({
+   key:title,title,active:selected.value===i,disabled:i===2,
+   onClick(...args){events.push(['first',title,...args]);selected.value=i}
+  },{onClick(...args){events.push(['second',selected.value,...args])}}))
+ ))}})
+ const vm=tabs.mount()
+ const select=vm.$el.props.onSelect
+ select(2)
+ select(1)
+ await tabs.applied()
+ select(0)
+ vm.$el.props.onSelect(1)
+ vm.$el.props.onSelect(0)
+ await tabs.applied()
+ assert.deepEqual(events,[['first','B'],['second',1],['first','A'],['second',0]])
+ tabs.unmount()
+
+ const order=ref(false), calls=[]
+ const grid=createTreeApp({render(){return h(Rows,mergeProps({
+  fields:[{key:'name',sortable:true},'id'],items:[],sortBy:'name',sortDesc:order.value,
+  onSortChanged(change){calls.push(['first',change]);order.value=change.sortDesc}
+ },{onSortChanged(change){calls.push(['second',change,order.value])}}))}})
+ const view=grid.mount()
+ view.$el.props.onSort('id')
+ view.$el.props.onSort('name')
+ await grid.applied()
+ view.$el.props.onSort('name')
+ await grid.applied()
+ assert.deepEqual(calls,[
+  ['first',{sortBy:'name',sortDesc:true}],['second',{sortBy:'name',sortDesc:true},true],
+  ['first',{sortBy:'name',sortDesc:false}],['second',{sortBy:'name',sortDesc:false},false]
+ ])
+ assert.equal(calls[0][1],calls[1][1])
+ grid.unmount()
+ console.log('PASS Vue merged listeners run once in order for tab selection and column sorting')
+}
+
+{
+ const {hostListbox}=await import('./adapter.js')
+ const events=[],selected=ref(0),disabled=ref(false),choice=ref()
+ const List=hostListbox({notifySelect:true})
+ const tree=createTreeApp({render(){return h(List,{
+  ref:choice,modelValue:selected.value,items:[{value:0},{value:1,disabled:true},{value:2},{value:null}],
+  disabled:disabled.value,onShown:()=>events.push('open'),
+  'onUpdate:modelValue':v=>{events.push(['model',v]);selected.value=v},
+  onSelect:v=>events.push(['picked',v,selected.value])
+ })}})
+ const vm=tree.mount()
+ await tree.applied()
+ const stale=vm.$el.props.onChoose
+ stale(0);stale(1);stale(2)
+ await tree.applied()
+ assert.deepEqual(events,[['model',2],['picked',2,2]])
+ stale(3)
+ const open=choice.value.open
+ open()
+ disabled.value=true
+ await tree.applied()
+ open()
+ vm.$el.props.onChoose(3)
+ selected.value=0
+ disabled.value=false
+ await tree.applied()
+ assert.equal(events.length,3)
+ vm.$el.props.onChoose(3)
+ await tree.applied()
+ tree.unmount()
+ open()
+ assert.deepEqual(events,[['model',2],['picked',2,2],'open',['model',null],['picked',null,null]])
+ const basic=hostListbox()
+ const app=createTreeApp({render(){return h(basic,{modelValue:0,items:[{value:1}],onSelect:()=>events.push('duplicate'),
+  'onUpdate:modelValue':n=>events.push(n)})}})
+ app.mount().$el.props.onChoose(0)
+ assert.deepEqual(events.slice(-2),[['picked',null,null],1])
+ app.unmount()
+ console.log('PASS listbox model and explicit select order, imperative open, disabled and stale events')
+}
+
+{
+ const observers=new Set(),calls=[],loading=[]
+ let redirected,revision=1
+ const transport={
+  observe({variables},refresh){
+   const observer={after:variables.after,refresh}
+   observers.add(observer)
+   return ()=>observers.delete(observer)
+  },
+  async query({variables}){
+   calls.push(variables.after)
+   return {data:{rows: [variables.after,revision]}}
+  }
+ }
+ const tree=createTreeApp({
+  data:()=>({rows:[]}),
+  apollo:{rows:{query:'rows',variables:{after:'p1'},
+   watchLoading(value){
+    loading.push(value)
+    if(value&&!redirected)redirected=this.$apollo.queries.rows.refetch({after:'p2'})
+   }
+  }},
+  render(){return h('text',null,this.rows.join(' '))}
+ },{configure(app){app.use(installQueries,transport)}})
+ const vm=tree.mount()
+ try{
+  assert.ok(redirected)
+  await redirected
+  assert.deepEqual(vm.rows,['p2',1])
+  assert.equal(observers.size,1)
+  const [live]=observers
+  revision++
+  await live.refresh()
+  assert.deepEqual(vm.rows,['p2',2],'refresh must keep the page selected by watchLoading')
+  assert.equal(live.after,'p2')
+  assert.deepEqual(calls,['p2','p2'])
+  assert.deepEqual(loading,[true,false])
+ }finally{
+  tree.unmount()
+ }
+ assert.equal(observers.size,0)
+ console.log('PASS synchronous refetch in watchLoading keeps the latest page on observed refresh')
+}

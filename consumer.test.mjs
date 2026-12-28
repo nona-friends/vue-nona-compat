@@ -59,16 +59,32 @@ assert.match(invalid, /App\.vue/)
 await writeFile(resolve(directory, 'query.graphql'), 'query Read { value }')
 await writeFile(resolve(directory, 'Page.vue'), `<script>
 import query from './query.graphql'
-export default { data: () => ({ count: 0, operation: query.name }) }
+export default {
+  data() {
+    const client = this.$apollo.provider.clients.defaultClient
+    const cached = client.readQuery({query, variables:{slot:1}})
+    if (client.readQuery({query, variables:{slot:2}}) !== null) throw Error('Expected a cache miss')
+    return { count:cached.value, operation:query.name }
+  }
+}
 </script>
 <template><section><Action @click.stop="count++"><template #title>{{ operation }} {{ count }}</template></Action></section></template>`)
 await writeFile(resolve(directory, 'project.js'), `import { h } from 'vue'
 import { createApp } from 'vue-nona-compat'
-import { hostComponent, projectComponent, visibleNodes, readText } from 'vue-nona-compat/adapter'
+import { hostComponent, projectComponent, visibleNodes, readText, installQueries } from 'vue-nona-compat/adapter'
 import Page from './Page.vue'
 const shell = projectComponent(Page, {
   dispose() { console.log('closed') },
-  configure(app) { app.component('Action', hostComponent('action', ['title'])) },
+  configure(app) {
+    app.use(installQueries, {
+      query() { throw Error('Unexpected fetch while reading the cache') },
+      readQuery({query,variables}) {
+        if (query.name !== 'Read') throw Error('Wrong query document')
+        return variables.slot === 1 ? {value:0} : null
+      }
+    })
+    app.component('Action', hostComponent('action', ['title']))
+  },
   render(root) {
     const action = visibleNodes(root).find(n => n.type === 'action')
     return h('button', {onClick:action.props.onClick}, readText(action))
@@ -93,7 +109,7 @@ adapter.all('button')[0].events.activate()
 await new Promise(resolve => setImmediate(resolve))
 assert.equal(adapter.all('button')[0].props.text,'Read 1')
 adapter.close()
-console.log('PASS installed Options API adapter, named slot, document and native event')
+console.log('PASS installed Options API adapter, named slot, document, cache hit and miss, native event')
 if (process.argv.includes('--elf')) {
   await writeFile(resolve(directory, 'App.vue'), component('Второй'))
   console.log(run(process.execPath, [...cli.slice(0,2), 'native', '--elf'], directory))

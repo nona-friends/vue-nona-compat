@@ -1,7 +1,7 @@
 import { createRenderer, nextTick } from '@vue/runtime-core'
 import { host, node } from './tree.js'
 
-export function createTreeApp(component, { configure, commit, dispose } = {}) {
+export function createTreeApp(component, { rootProps, configure, commit, dispose } = {}) {
   const root = node('column')
   let mounted = false, closed = false, pending = null
   const ops = {...host}
@@ -15,7 +15,7 @@ export function createTreeApp(component, { configure, commit, dispose } = {}) {
       if(mounted && !closed && !pending) pending = nextTick().then(publish)
     }
   }
-  const app = createRenderer(ops).createApp(component)
+  const app = createRenderer(ops).createApp(component, rootProps)
   configure?.(app)
   return {
     mount() {

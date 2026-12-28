@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['**']
-    paths: ['*.js','*.mjs','package*.json','.github/workflows/probe.yml']
+    paths: ['*.js','*.mjs','package*.json','ci/query-timer.js','ci/build-query-timer.mjs','.github/workflows/probe.yml']
 permissions:
   contents: read
 jobs:
@@ -25,6 +25,11 @@ jobs:
       - run: node -v && npm ci && npm test
       - if: matrix.target == 'probe'
         run: npm run elf
+      - name: Debounce once and release outstanding timers on unmount
+        if: matrix.target == 'probe'
+        run: |
+          node ci/build-query-timer.mjs
+          bash elf.sh out/query-timer.js 'PASS one debounced request and timer disposal'
       - if: matrix.target != 'probe'
         run: |
           node build.mjs ${{ matrix.target }}

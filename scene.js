@@ -3,6 +3,11 @@ import { host, node } from './tree.js'
 
 function attributes(n) {
   const p = n.props
+  if (n.type === 'textview') return {
+    text: p.modelValue ?? '', accessibleName: p.accessibleName ?? '',
+    editable: p.editable ?? true, wrap: p.wrap ?? true,
+    height: p.height ?? 120, width: p.width ?? 'fill'
+  }
   if (n.type === 'entry') return { text: p.modelValue || '', accessibleName: p.placeholder || '', height: p.height ?? 40, width:p.width ?? 'fill' }
   if (n.type === 'button') return { text: n.text, enabled: !p.disabled, height: p.height ?? 40, width: p.width ?? 160 }
   if (n.type === 'text' || n.type === '#text') return {
@@ -37,14 +42,18 @@ export function application(gui, component, options) {
       props.text = n.text + n.children.map(c => c.type === '#text' ? c.text : '').join('')
     }
     if (!n.widget) {
-      n.widget = new gui.Element(n.type === '#text' ? 'text' : n.type, props, children)
-      if (n.type === 'button') n.off = n.widget.on('activate', () => {
+      // KeepAlive can reuse the node for a different widget after a return.
+      const widget = new gui.Element(n.type === '#text' ? 'text' : n.type, props, children)
+      n.widget = widget
+      if (n.type === 'button') n.off = widget.on('activate', () => {
+        if (closed || n.widget !== widget) return
         if (!n.props.disabled && n.props.onClick) n.props.onClick()
       })
-      if (n.type === 'entry') n.off = n.widget.on('input', event => {
+      if (n.type === 'entry' || n.type === 'textview') n.off = widget.on('input', event => {
+        if (closed || n.widget !== widget) return
         n.prev.text = event.text
         const update = n.props['onUpdate:modelValue']
-        if (update) update(event.text)
+        if (update && !(n.type === 'textview' && n.props.editable === false)) update(event.text)
         // A rejected edit leaves the parent ref unchanged, so Vue may
         // issue no patch. Reconcile against the final value for this turn.
         if ('modelValue' in n.props && !closed && !pending) {
@@ -70,15 +79,18 @@ export function application(gui, component, options) {
     const seen = new Set()
     sync(root, seen)
     for (const n of live) if (!seen.has(n)) {
+      const widget = n.widget
+      n.widget = null
       if (n.off) n.off()
-      n.widget.dispose()
+      widget.dispose()
+      n.off = n.prev = n.last = null
     }
     live = seen
     if (mounted) reportScene()
   }
   function reportScene() {
     if (!onScene) return
-    onScene([...live].filter(n => n.type === 'button' || n.type === 'entry').map(n => {
+    onScene([...live].filter(n => n.type === 'button' || n.type === 'entry' || n.type === 'textview').map(n => {
       let native = null
       try { native = win.inspectControl(n.widget) } catch (_) {}
       return { type: n.type, text: n.widget.properties?.text || n.prev.text,
