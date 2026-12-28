@@ -723,3 +723,130 @@ console.log('PASS per-component query factories, reactive variables and stale re
  assert.equal(observers.size,0)
  console.log('PASS synchronous refetch in watchLoading keeps the latest page on observed refresh')
 }
+
+{
+ const {hostListbox}=await import('./adapter.js')
+ const groups=Object.freeze([
+  Object.freeze({text:'A',options:Object.freeze([{value:0},{value:null,disabled:true}])}),
+  {text:'Empty',options:[]},
+  {text:'B',disabled:true,options:[{value:'x'}]},
+  {text:'C',options:[{value:false},{value:''}]}
+ ])
+ const List=hostListbox({grouped:true,notifySelect:true})
+ const selected=ref('none'),reverse=ref(false),events=[]
+ const view=createTreeApp({render(){return h(List,{
+  items:reverse.value?[...groups].reverse():groups,modelValue:selected.value,
+  'onUpdate:modelValue':v=>{selected.value=v;events.push(['model',v])},
+  onSelect:v=>events.push(['select',v])
+ })}})
+ const vm=view.mount()
+ const props=()=>vm.$el.props
+ try{
+  assert.deepEqual(props().items.map(i=>i.value),[0,null,'x',false,''])
+  assert.deepEqual(props().groups.map(g=>[g.group.text,g.start,g.count]),[
+   ['A',0,2],['Empty',2,0],['B',2,1],['C',3,2]])
+  assert.equal(props().groups[0].group,groups[0])
+  assert.equal(props().items[0],groups[0].options[0])
+  assert.equal(props().items[2].disabled,true)
+  assert.equal(groups[2].options[0].disabled,undefined)
+  const stale=props().onChoose
+  for(const i of [-1,1,2,5])stale(i)
+  assert.deepEqual(events,[])
+  stale(3)
+  await view.applied()
+  assert.deepEqual(props().selectedValues,[false])
+  reverse.value=true
+  await view.applied()
+  stale(0)
+  props().onChoose(1)
+  await view.applied()
+  assert.deepEqual(events,[['model',false],['select',false],['model',''],['select','']])
+  assert.deepEqual(props().selectedValues,[''])
+ }finally{view.unmount()}
+ const multi=hostListbox({grouped:true}),picks=[]
+ const original=Object.freeze([0])
+ const many=createTreeApp({render:()=>h(multi,{items:groups,selected:original,multiple:true,onSelect:v=>picks.push(v)})})
+ const choose=many.mount().$el.props.onChoose
+ choose(3)
+ many.unmount()
+ choose(0)
+ assert.deepEqual(picks,[[0,false]])
+ assert.deepEqual(original,[0])
+ console.log('PASS grouped selection, empty and disabled groups, stable values, multiple, reordering and disposal')
+}
+
+{
+ for(const [prop,event] of [['selected','select'],['visible','change']]){
+  const model=ref(false),calls=[]
+  const Child=valueModel({
+   props:[prop],emits:[event],
+   render(){return h('action',{onClick:()=>this.$emit(event,!this[prop])},
+    this.$slots.default({value:this[prop]}))}
+  },{prop,event})
+  const listener='on'+event[0].toUpperCase()+event.slice(1)
+  const view=createTreeApp({render:()=>h(Child,{
+   modelValue:model.value,[listener]:v=>calls.push(['listener',v,model.value]),
+   'onUpdate:modelValue':v=>{calls.push(['update',v]);model.value=v}
+  },{default:({value})=>String(value)})})
+  const vm=view.mount()
+  try{
+   assert.equal(readText(vm.$el),'false')
+   vm.$el.props.onClick()
+   await view.applied()
+   assert.equal(readText(vm.$el),'true')
+   model.value=false
+   await view.applied()
+   assert.equal(readText(vm.$el),'false')
+   assert.deepEqual(calls,[['listener',true,false],['update',true]])
+  }finally{view.unmount()}
+ }
+ console.log('PASS named model props and events, listener order, scoped slots and silent updates')
+}
+
+{
+ const {hostListbox}=await import('./adapter.js')
+ const List=hostListbox({grouped:true})
+ const root={value:'root',text:'First'}, child={value:null,text:'Nested'}
+ const items=[root,{text:'Outer',disabled:true,options:[
+  {text:'Inner',options:[child]}]},{value:'null',text:'Last'}]
+ const reversed=ref(false),picks=[]
+ const view=createTreeApp({render:()=>h(List,{
+  items:reversed.value?[...items].reverse():items, selected:null,onSelect:v=>picks.push(v)
+ },{
+  'list-item':({item,index,selected})=>h('label',null,index+' '+item.text+(selected?' ✓':'')),
+  footer:()=>h('label',null,'End')
+ })})
+ const vm=view.mount()
+ try{
+  const rows=()=>vm.$el.children.filter(n=>n.type==='host-option')
+  assert.deepEqual(rows().map(n=>readText(n)),['0 First','1 Nested ✓','2 Last'])
+  assert.equal(readText(vm.$el.children.at(-1)),'End')
+  assert.deepEqual(vm.$el.props.groups.map(g=>[g.start,g.count,g.depth]),[[1,1,0],[1,1,1]])
+  assert.equal(rows()[1].props.item.disabled,true)
+  assert.equal(child.disabled,undefined)
+  const first=rows()[0]
+  reversed.value=true
+  await view.applied()
+  assert.equal(rows()[2],first)
+  assert.equal(readText(first),'2 First')
+  vm.$el.props.onChoose(0)
+  assert.deepEqual(picks,['null'])
+ }finally{view.unmount()}
+ const cycle=[]
+ cycle.push({options:cycle})
+ for(const invalid of [cycle,[{options:null}]]){
+  const errors=[]
+  const bad=createTreeApp({render:()=>h(List,{items:invalid})},{
+   configure(app){app.config.errorHandler=err=>errors.push(err)}
+  })
+  bad.mount()
+  bad.unmount()
+  assert.equal(errors.length,1)
+  assert.match(errors[0].message,/acyclic option arrays/)
+ }
+ for(const options of [{prop:'__proto__'},{prop:'key'},{prop:'onClick'},{event:''},
+  {event:'vnodeMounted'},{prop:'on2'},{event:'changeOnce'}]){
+  assert.throws(()=>valueModel({},options),/Invalid component model binding/)
+ }
+ console.log('PASS nested item slots, row identity, inherited disabled state and reserved bindings')
+}
