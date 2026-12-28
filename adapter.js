@@ -16,7 +16,7 @@ export function useActivationScope({ invalidateOn } = {}) {
   }
   const state = shallowRef({ active:seen, revision:0 })
   // A synchronous watcher sees both edges of A -> B -> A in one Vue tick.
-  // Only consumers of capture() need to re-render when the selection changes.
+  // Only consumers of capture() or beginRender() re-render on selection changes.
   const selection = invalidateOn === undefined ? null : shallowRef({})
   if (selection) watch(invalidateOn, () => {
     if (state.value.active) selection.value = {}
@@ -34,14 +34,29 @@ export function useActivationScope({ invalidateOn } = {}) {
     state.value = { active:true, revision }
   })
   onScopeDispose(() => { disposed = true; hide() })
+  function capture() {
+    const visit = state.value
+    const token = selection?.value
+    return () => visit.active && state.value === visit && (!selection || token === selection.value)
+  }
+  // Event handlers can expire sooner than requests made during the same visit.
+  // Share a single guard factory across all handlers in a render.
+  let latest
+  function beginRender() {
+    const current = capture()
+    latest = current
+    return handler => {
+      if (typeof handler !== 'function') throw new TypeError('Expected a render handler')
+      return function (...args) {
+        if (latest === current && current()) return Reflect.apply(handler, this, args)
+      }
+    }
+  }
   return {
     get active() { return state.value.active },
     get revision() { return state.value.revision },
-    capture() {
-      const visit = state.value
-      const token = selection?.value
-      return () => visit.active && state.value === visit && (!selection || token === selection.value)
-    }
+    capture,
+    beginRender
   }
 }
 
