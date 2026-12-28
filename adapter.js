@@ -1,11 +1,11 @@
 import {
   h, cloneVNode, Fragment, Comment, Text, mergeProps, reactive, shallowRef, triggerRef,
-  getCurrentInstance, onActivated, onDeactivated, onScopeDispose, onUnmounted
+  getCurrentInstance, onActivated, onDeactivated, onScopeDispose, onUnmounted, watch
 } from '@vue/runtime-core'
 import { createTreeApp } from './tree-app.js'
 
 // One identity per visible visit. Old promises stay stale after A -> B -> A.
-export function useActivationScope() {
+export function useActivationScope({ invalidateOn } = {}) {
   const instance = getCurrentInstance()
   if (!instance) throw Error('useActivationScope requires component setup')
   // A child created after its parent was cached missed the deactivation hook.
@@ -15,6 +15,12 @@ export function useActivationScope() {
     if (node.isDeactivated) { seen = false; break }
   }
   const state = shallowRef({ active:seen, revision:0 })
+  // A synchronous watcher sees both edges of A -> B -> A in one Vue tick.
+  // Only consumers of capture() need to re-render when the selection changes.
+  const selection = invalidateOn === undefined ? null : shallowRef({})
+  if (selection) watch(invalidateOn, () => {
+    if (state.value.active) selection.value = {}
+  }, { flush:'sync' })
   let disposed = false
   function hide() {
     if (state.value.active) state.value = { active:false, revision:state.value.revision }
@@ -33,7 +39,8 @@ export function useActivationScope() {
     get revision() { return state.value.revision },
     capture() {
       const visit = state.value
-      return () => visit.active && state.value === visit
+      const token = selection?.value
+      return () => visit.active && state.value === visit && (!selection || token === selection.value)
     }
   }
 }

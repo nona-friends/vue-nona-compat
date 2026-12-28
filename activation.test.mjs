@@ -9,12 +9,12 @@ assert.throws(() => useActivationScope(), /component setup/)
 
 // Complete the work at a chosen lifecycle boundary, without a clock or a timer.
 const published = []
-function begin(scope) {
+function begin(scope, output = published) {
   const stillCurrent = scope.capture()
   let finish
   const ready = new Promise(resolve => { finish = resolve })
   const done = ready.then(value => {
-    if (stillCurrent()) published.push(value)
+    if (stillCurrent()) output.push(value)
   })
   return value => { finish(value); return done }
 }
@@ -163,3 +163,91 @@ assert.equal(childScope.revision, 1)
 nested.unmount()
 assert.equal(childScope.active, false)
 console.log('PASS activation scope across initial mount, returns, eviction, close and direct unmount')
+
+for (const kind of ['ref', 'getter', 'list']) {
+  const activeTab = ref('A'), sort = ref('asc'), shown = ref(true)
+  const results = [], changes = []
+  let scope, click, reads = 0
+  const order = () => { reads++; return sort.value }
+  const invalidateOn = kind === 'ref' ? activeTab : kind === 'getter' ? order : [activeTab, order]
+  const Results = {setup() {
+    scope = useActivationScope({invalidateOn})
+    return () => {
+      // Only capture() can cause a new handler to reach this button.
+      const current = scope.capture()
+      return h('button', {onClick: () => current()}, 'Apply')
+    }
+  }}
+  const pages = createTreeApp({
+    render: () => h(KeepAlive, null, () => h(shown.value ? Results : Empty))
+  }, {commit(root) {
+    click = root.children.find(node => node.type === 'button')?.props.onClick
+  }})
+  pages.mount()
+  await pages.applied()
+  const stop = watch([() => scope.active, () => scope.revision], value => changes.push(value), {flush:'sync'})
+  const first = click
+  assert.equal(first(), true)
+  const source = kind === 'getter' ? sort : activeTab
+  const original = source.value
+  source.value = original
+  await pages.applied()
+  assert.equal(first(), true, kind + ': equal assignment keeps the current capture')
+
+  const finish = begin(scope, results)
+  source.value = kind === 'getter' ? 'desc' : 'B'
+  assert.equal(first(), false, kind + ': invalidate before the next tick')
+  const intermediate = scope.capture()
+  assert.equal(intermediate(), true)
+  source.value = original
+  assert.equal(first(), false, kind + ': returning to the same value must not revive a handler')
+  assert.equal(intermediate(), false)
+  await pages.applied()
+  assert.notEqual(click, first)
+  assert.equal(click(), true, kind + ': publish a fresh handler after the round trip')
+
+  if (kind === 'list') {
+    const afterTab = click
+    sort.value = 'desc'
+    assert.equal(afterTab(), false, 'the second source invalidates independently')
+    await pages.applied()
+    assert.equal(click(), true)
+  }
+  await begin(scope, results)('new')
+  await finish('stale')
+  assert.deepEqual(results, ['new'])
+  assert.equal(scope.active, true)
+  assert.equal(scope.revision, 0)
+  assert.deepEqual(changes, [], 'changing a source must not start a new visit')
+  stop()
+
+  const beforeHiding = click
+  shown.value = false
+  await pages.applied()
+  const whileHidden = scope.capture()
+  const pending = begin(scope, results)
+  source.value = 'hidden'
+  assert.equal(scope.active, false)
+  assert.equal(scope.capture()(), false)
+  shown.value = true
+  await pages.applied()
+  assert.equal(beforeHiding(), false)
+  assert.equal(whileHidden(), false)
+  assert.equal(scope.revision, 1)
+  assert.equal(click(), true)
+  await pending('hidden')
+
+  const lastHandler = click
+  const lateResult = begin(scope, results)
+  pages.unmount()
+  const readsAtUnmount = reads
+  source.value = original
+  await nextTick()
+  assert.equal(reads, readsAtUnmount, 'unmount stops the source watcher')
+  assert.equal(scope.active, false)
+  assert.equal(lastHandler(), false)
+  assert.equal(scope.capture()(), false)
+  await lateResult('removed')
+  assert.deepEqual(results, ['new'])
+}
+console.log('PASS activation scope invalidation by ref, getter and multiple sources')
