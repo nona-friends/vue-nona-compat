@@ -548,8 +548,32 @@ apollo: {
 `this.$apollo.provider.clients.defaultClient.readQuery(...)`. Возвращайте
 данные из кэша или `null` при промахе. Адаптер передаёт запрос как есть,
 сохраняет контекст метода и не начинает загрузку. Хранением и сбросом
-данных управляет транспорт приложения. Без этого метода свойство
-`provider` не создаётся. Другие методы клиента Apollo не добавляются.
+данных управляет транспорт приложения.
+
+Если компоненты обращаются к кэшу напрямую, передайте в `installQueries`
+транспорт с объектом `cache`. В пределах компонента
+`this.$apollo.provider.defaultClient` и
+`this.$apollo.provider.clients.defaultClient` указывают на одного клиента.
+Его свойство `cache` содержит тот же объект, который передало приложение.
+Адаптер не копирует его, не добавляет методы и не очищает при размонтировании.
+Передавайте только те операции, которые должны быть доступны компонентам.
+
+```js
+const entries = new Map()
+const cache = {
+  readQuery({ variables }) { return entries.get(variables.id) ?? null },
+  evict({ id }) { return entries.delete(id) }
+}
+app.use(installQueries, { query, cache })
+// В методе компонента после успешного изменения записи
+const client = this.$apollo.provider.defaultClient
+client.cache.evict({ id: this.id })
+```
+
+Методы `client.cache.readQuery` и `client.readQuery` задаются независимо.
+Для второго нужен метод `transport.readQuery`. Если нет ни объекта кэша,
+ни этого метода, свойство `provider` не создаётся. Полный клиент Apollo
+в пакет не входит.
 
 Транспорт может предоставить `observe(args, refresh)` для уведомлений об
 изменениях. В `args` передаются параметры запроса и `pollInterval` в
