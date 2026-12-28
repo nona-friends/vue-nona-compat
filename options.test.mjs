@@ -65,7 +65,13 @@ for (const directive of ['click.enter.prevent','keyup.unknown.prevent','keyup.en
   const source='<template><editor @'+directive+'/></template>'
   assert.throws(()=>compileOptions(source,'Guard.vue',keys),/Guard.vue.*(enter|unknown)/)
 }
-const editor='<template><editor @keydown.ctrl.enter.exact="send" @keydown.shift.ctrl.enter="queue" @keydown.exact.esc="cancel" @keyup.up="previous"/></template>'
+const editor='<template><editor @keydown.ctrl.enter.exact="send" @keydown.shift.ctrl.enter="queue" @keydown.exact.esc="cancel" @keyup.up="previous" @keyup.escape.exact="dismiss"/></template>'
+for (const event of ['keydown.escape','keyup.escape']) {
+  const source='<template><editor @'+event+'="dismiss"/></template>'
+  assert.throws(()=>compileOptions(source,'NoEscape.vue',tableProfile),/NoEscape.vue.*escape/)
+  assert.match(compileOptions(source,'Escape.vue',keys),/vue-nona-compat\/keys/)
+}
+assert.throws(()=>compileOptions('<template><editor @click.escape="dismiss"/></template>','Pointer.vue',keys),/Pointer.vue.*escape/)
 assert.throws(()=>compileOptions(editor,'Strict.vue',tableProfile),/Strict.vue.*ctrl/)
 assert.throws(()=>compileOptions('<template><editor @click.ctrl="action"/></template>','Pointer.vue',keys),/Pointer.vue.*ctrl/)
 assert.throws(()=>compileOptions('<template><editor @keydown.unknown="action"/></template>','Other.vue',keys),/Other.vue.*unknown/)
@@ -78,7 +84,7 @@ const calls=[]
 let handlers
 const keyApp=createTreeApp({...form,methods:{
   send(){calls.push('send')},queue(){calls.push('queue')},
-  cancel(){calls.push('cancel')},previous(){calls.push('previous')}
+  cancel(){calls.push('cancel')},previous(){calls.push('previous')},dismiss(){calls.push('dismiss')}
 }},{configure(app){app.component('editor',{render(){return h('field',this.$attrs)}})},
  commit(root){handlers=root.children[0].props}})
 keyApp.mount()
@@ -86,7 +92,12 @@ for(const event of [{key:'Enter'},{key:'Enter',ctrlKey:true,altKey:true},{key:'E
   {key:'Enter',ctrlKey:true,shiftKey:true},{key:'Escape',metaKey:true},{key:'Escape'}])
  dispatchKey(handlers,'keydown',event)
 dispatchKey(handlers,'keyup',{key:'ArrowUp'})
-assert.deepEqual(calls,['send','queue','cancel','previous'])
+dispatchKey(handlers,'keyup',{key:'Escape',ctrlKey:true})
+dispatchKey(handlers,'keyup',{key:'Enter'})
+dispatchKey(handlers,'keyup',{key:'Escape'})
+dispatchKey(handlers,'keyup',{key:'Esc'})
+dispatchKey(handlers,'keydown',{key:'Esc'})
+assert.deepEqual(calls,['send','queue','cancel','previous','dismiss','cancel'])
 keyApp.unmount()
 const guardedKeys=nativeProfile({nativeEvents:true,keyEvents:true,keyEventGuards:true})
 const mixed='<template><editor @keydown.enter.stop.prevent="submit" @keyup.esc.ctrl.exact.prevent="discard" /></template>'

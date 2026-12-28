@@ -21,7 +21,7 @@ export function nativeProfile({elements=[], attributes={}, ignore=[], nativeEven
       ? transformModel(dir,node,context) : DOMDirectiveTransforms.model(dir,node,context)
   }
   const keyboard = p => keyEvents && p.arg?.isStatic && ['keydown','keyup'].includes(p.arg.content)
-  const keyModifier = m => ['ctrl','shift','meta','alt','exact','enter','esc','up','down',
+  const keyModifier = m => ['ctrl','shift','meta','alt','exact','enter','esc','escape','up','down',
     'left','right','space','tab','delete'].includes(m.content)
   // With no handler, guarding the browser default action has no native effect.
   const inertGuard = p => nativeEvents && p.name==='on' && !p.exp &&
