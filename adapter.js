@@ -559,9 +559,14 @@ export function installQueries(app, transport) {
   app.mixin({
     beforeCreate() {
       this.$apollo = { queries: Object.create(null), query: args => transport.query(args) }
-      if (typeof transport.readQuery === 'function') {
-        const defaultClient = {readQuery: args => transport.readQuery(args)}
-        this.$apollo.provider = {clients:{defaultClient}}
+      const {cache} = transport
+      const hasCache = cache !== null && typeof cache === 'object'
+      const canRead = typeof transport.readQuery === 'function'
+      if (hasCache || canRead) {
+        const defaultClient = {}
+        if (hasCache) defaultClient.cache = cache
+        if (canRead) defaultClient.readQuery = args => transport.readQuery(args)
+        this.$apollo.provider = {defaultClient, clients:{defaultClient}}
       }
       if (typeof transport.observe === 'function') {
         this.$apollo.observe = (args,refresh) => transport.observe(args,refresh)

@@ -38,6 +38,11 @@ async function checkVisits() {
   if (last()) throw Error('Closed page accepted work')
 }
 
+const cache = {
+  value: 'saved',
+  readQuery() { return this.value },
+  evict() { this.value = null }
+}
 const text = ref('a'), calls = []
 const app = createTreeApp({
   data:() => ({value:'', slow:null}),
@@ -50,6 +55,13 @@ const app = createTreeApp({
         }
         nextTick(() => {
           if (this.$apollo.queries.value.loading) throw Error('Still loading')
+          const provider = this.$apollo.provider
+          const client = provider.defaultClient
+          if (client !== provider.clients.defaultClient || client.cache !== cache ||
+              client.cache.readQuery() !== 'saved') throw Error('Lost application cache')
+          client.cache.evict()
+          if (cache.value !== null || calls.length !== 1) throw Error('Unexpected cache effect')
+          console.log('PASS application cache identity and eviction')
           this.$apollo.addSmartQuery('slow',{query:'read', debounce:30000, variables:()=>({term:'cancel'})})
           if (!this.$apollo.queries.slow.loading) throw Error('Expected a queued request')
           app.unmount()
@@ -66,6 +78,7 @@ const app = createTreeApp({
   render() { return h('text',null,this.value) }
 },{configure(a){
   a.use(installQueries,{
+    cache,
     query({variables}) {
       calls.push(variables.term)
       return Promise.resolve({data:{value:variables.term}})
