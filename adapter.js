@@ -356,12 +356,19 @@ export function bindQueries(vm, client, specs) {
     }
     let version = 0
     let stopped = false
+    const paused = shallowRef(false)
     const ready = shallowRef(0)
     let previous, activeQuery, continuation, hasResult = false
     function publish(result) {
       // A rejected transformation must not replace the page used by live updates.
-      const data = result.data
-      if (!option.manual) vm[key] = option.update ? option.update.call(vm, data) : data[key]
+      const data = result.data, ticket = version
+      if (!option.manual) {
+        const value = option.update ? option.update.call(vm, data) : data[key]
+        // An update callback or a synchronous watcher can retire its own request.
+        if (ticket !== version) return
+        vm[key] = value
+        if (ticket !== version) return
+      }
       continuation = undefined
       previous = data
       option.result?.call(vm, result)
@@ -382,7 +389,7 @@ export function bindQueries(vm, client, specs) {
     let overrides = {}
     const inputs = shallowRef()
     function refetch(variables) {
-      if (stopped) return
+      if (stopped || paused.value) return
       const args = params()
       // This explicit request already includes any inputs queued for this turn.
       if (inputs.value) inputs.value.handled = true
@@ -428,20 +435,23 @@ export function bindQueries(vm, client, specs) {
     let detach, requestedInterval
     const interval = () => requestedInterval ?? evaluate(option.pollInterval) ?? 0
     function observe(args) {
-      detach?.()
+      const remove = detach
       detach = undefined
-      if (!args || !client.observe || stopped) return
+      remove?.()
+      if (!args || !client.observe || stopped || paused.value || args !== activeQuery || detach) return
       let valid = false
       const release = client.observe({...args, pollInterval:interval()}, () => {
         if (valid && !stopped) return execute(args, true)
       })
-      // A synchronous initial emission is covered by the query below.
-      valid = true
-      detach = () => {
+      const close = () => {
         valid = false
         if (typeof release === 'function') release()
         else release?.unsubscribe()
       }
+      // Registration can synchronously stop or replace the request.
+      if (stopped || paused.value || args !== activeQuery || detach) return close()
+      valid = true
+      detach = close
     }
     function startPolling(ms) {
       if (stopped) return
@@ -449,7 +459,7 @@ export function bindQueries(vm, client, specs) {
       requestedInterval = ms
       observe(activeQuery)
     }
-    const handle = reactive({loading:false, refetch, fetchMore, subscribeToMore, startPolling, stopPolling:() => startPolling(0)})
+    const handle = reactive({loading:false, stop, start, refetch, fetchMore, subscribeToMore, startPolling, stopPolling:() => startPolling(0)})
     function loading(value) {
       if (handle.loading === value) return
       handle.loading = value
@@ -464,8 +474,25 @@ export function bindQueries(vm, client, specs) {
       activeQuery = undefined
       return ticket
     }
+    function stop() {
+      if (stopped || paused.value) return
+      paused.value = true
+      const ticket = invalidate()
+      previous = undefined
+      hasResult = false
+      // The observer's cleanup can immediately start a replacement request.
+      try {
+        observe(undefined)
+      } finally {
+        if (ticket === version) loading(false)
+      }
+    }
+    function start() {
+      // Reuse the input watcher so skip, batching and debounce still apply.
+      if (!stopped && paused.value) paused.value = false
+    }
     async function execute(args, keepObservation = false, defer = false) {
-      if (stopped) return
+      if (stopped || paused.value) return
       const ticket = invalidate()
       activeQuery = defer ? undefined : args
       // A notification for the same query keeps its published content alive.
@@ -518,9 +545,9 @@ export function bindQueries(vm, client, specs) {
     }
     // A reply can already be queued ahead of Vue's pre-flush. Retire it and
     // the old observer now, but batch the next automatic request as usual.
-    const unwatchInputs = vm.$watch(params, args => {
+    const unwatchInputs = vm.$watch(() => paused.value ? null : params(), args => {
       overrides = {}
-      if (activeQuery || cancelDelay) {
+      if (!paused.value && (activeQuery || cancelDelay)) {
         invalidate()
         observe(undefined)
       }

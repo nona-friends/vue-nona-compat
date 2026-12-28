@@ -38,6 +38,42 @@ async function checkVisits() {
   if (last()) throw Error('Closed page accepted work')
 }
 
+async function checkRestart() {
+  const id = ref(1), calls = []
+  let reply, released = 0
+  const rows = createTreeApp({
+    data:() => ({row:0}),
+    apollo:{row:{query:'row', variables:() => ({id:id.value})}},
+    render(){ return h('text',null,String(this.row)) }
+  },{configure(a){
+    a.use(installQueries,{
+      observe(){ return () => { released++ } },
+      query({variables}){
+        calls.push(variables.id)
+        if (variables.id === 1) return new Promise(resolve => { reply = resolve })
+        return Promise.resolve({data:{row:variables.id}})
+      }
+    })
+  }})
+  const vm = rows.mount(), handle = vm.$apollo.queries.row
+  handle.stop()
+  handle.stop()
+  id.value = 2
+  await handle.refetch()
+  if (calls.length !== 1 || handle.loading || released !== 1) throw Error('Query did not stop')
+  handle.start()
+  handle.start()
+  await rows.applied()
+  reply({data:{row:1}})
+  await nextTick()
+  if (vm.row !== 2 || calls.length !== 2 || handle.loading) throw Error('Expected only the current row')
+  rows.unmount()
+  handle.start()
+  await nextTick()
+  if (calls.length !== 2 || released !== 2) throw Error('Disposed query restarted')
+  console.log('PASS query pause, restart and late response')
+}
+
 const cache = {
   value: 'saved',
   readQuery() { return this.value },
@@ -66,7 +102,7 @@ const app = createTreeApp({
           if (!this.$apollo.queries.slow.loading) throw Error('Expected a queued request')
           app.unmount()
           if (this.$apollo.queries.slow || calls.length !== 1) throw Error('Pending request survived disposal')
-          checkVisits().then(() => {
+          checkRestart().then(checkVisits).then(() => {
             console.log('PASS activation scope across page changes')
             console.log('PASS selection changes within a visit')
             console.log('PASS one debounced request and timer disposal')
