@@ -9,7 +9,7 @@ const assets = 'release'
 const evidence = 'verified'
 const packageJson = JSON.parse(await readFile('package.json', 'utf8'))
 const outputName = framework + '-ticket-desk-linux-x64'
-assert.equal(packageJson.version, '0.2.0')
+assert.equal(packageJson.version, '0.3.0')
 await mkdir(assets, {recursive:true})
 const checksum = async file => createHash('sha256').update(await readFile(file)).digest('hex')
 const observations = []

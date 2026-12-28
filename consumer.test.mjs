@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, writeFile, copyFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { runInNewContext } from 'node:vm'
-import { createTestGui } from './test-gui.mjs'
+import { pathToFileURL } from 'node:url'
 
 const root = process.cwd()
 await mkdir(resolve(root, 'out'), {recursive:true})
@@ -25,6 +25,13 @@ await writeFile(resolve(directory, 'package.json'), JSON.stringify({
 }))
 run(process.execPath, [npm, 'install', '--ignore-scripts', '--no-audit', '--no-fund'], directory)
 run(process.execPath, [npm, 'ci', '--offline', '--ignore-scripts', '--no-audit', '--no-fund'], directory)
+// Resolve from the consumer, not this repository's package self-reference.
+// Check the public subpaths independently of the bundler's runtime aliases.
+const testing = resolve(directory, 'testing.mjs')
+await writeFile(testing, `export {createTestGui} from 'vue-nona-compat/testing'
+for (const name of ['vue-nona-compat', 'vue-nona-compat/adapter', 'vue-nona-compat/keys']) import.meta.resolve(name)
+`)
+const {createTestGui} = await import(pathToFileURL(testing).href)
 const component = title => `<script setup>
 import { ref, onUnmounted } from 'vue'
 import { NColumn, NText, NButton } from 'vue-nona-compat'
@@ -55,6 +62,37 @@ for (const title of ['Первый', 'Второй']) {
 await writeFile(resolve(directory, 'App.vue'), component('Invalid').replace('<NColumn>', '<div>'))
 const invalid = run(process.execPath, cli, directory, 1)
 assert.match(invalid, /App\.vue/)
+// The CLI resolves 'vue' and the key helpers to the same runtime.
+await writeFile(resolve(directory,'exports.js'), `import {h} from 'vue'
+import {createApp, NPagedList, NTextView} from 'vue-nona-compat'
+import {hostTable, hostTabs, hostListbox, useActivationScope} from 'vue-nona-compat/adapter'
+import {dispatchKey, withKeys} from 'vue-nona-compat/keys'
+const {Tabs, Tab} = hostTabs()
+for (const host of [hostTable(), Tabs, Tab, hostListbox()]) {
+  if (typeof host.setup !== 'function') throw Error('Missing host component')
+}
+globalThis.app = createApp({setup() {
+  globalThis.live = useActivationScope().capture()
+  let hits = 0
+  const keys = {onKeydown:withKeys(() => hits++, ['escape'])}
+  for (const key of ['Enter','Escape']) dispatchKey(keys,'keydown',{key})
+  if (hits !== 1) throw Error('Unexpected key dispatch')
+  return () => h(NPagedList, {items:['First','Second'],pageSize:1}, {
+    default:({item}) => h(NTextView,{modelValue:item})
+  })
+}})
+globalThis.app.mount()`)
+run(process.execPath, [cli[0], 'exports.js', 'exports-bundle.js'], directory)
+const smoke = createTestGui(), context = {console, process:{getBuiltinModule:() => smoke.gui}}
+runInNewContext(await readFile(resolve(directory,'exports-bundle.js'),'utf8'), context)
+assert.equal(context.live(), true)
+assert.equal(smoke.all('textview')[0].props.text, 'First')
+smoke.all('button').find(b => b.props.text === 'Next').events.activate()
+await context.app.applied()
+assert.equal(smoke.all('textview')[0].props.text, 'Second')
+smoke.close()
+assert.equal(context.live(), false)
+console.log('PASS installed test GUI, paged text view, host factories, activation scope and Escape dispatch')
 // Exercise the opt-in adapter from the installed package using public exports.
 await writeFile(resolve(directory, 'query.graphql'), 'query Read { value }')
 await writeFile(resolve(directory, 'Page.vue'), `<script>
