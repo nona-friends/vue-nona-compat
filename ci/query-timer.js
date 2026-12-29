@@ -1,8 +1,26 @@
-import { h, ref, nextTick, KeepAlive } from 'vue'
+import { h, ref, computed, nextTick, KeepAlive } from 'vue'
+import { pageSlice } from 'vue-nona-compat'
 import { createTreeApp } from 'vue-nona-compat/tree-app'
 import { hostListbox, valueModel, readText, installQueries, useActivationScope } from 'vue-nona-compat/adapter'
 
+function checkPages() {
+  const rows = ref([{id:1},{id:2},{id:3}]).value
+  const page = computed(() => pageSlice(rows, 1, 2))
+  const end = page.value
+  if (end.items[0] !== rows[2] || end.offset !== 2 || end.hasNext || !end.hasPrevious)
+    throw Error('Wrong last page')
+  rows[2] = {id:4}
+  if (page.value.items[0].id !== 4) throw Error('Stale reactive row')
+  rows.pop()
+  const current = page.value
+  if (current.pageIndex !== 0 || current.pageCount !== 1 || current.items.length !== 2 ||
+      current.items[0] !== rows[0] || current.hasNext || current.hasPrevious)
+    throw Error('Lost rows after shrinking a list')
+  console.log('PASS page slice identity and shrink')
+}
+
 async function checkModels() {
+  checkPages()
   const List = valueModel(hostListbox({grouped:true}), {prop:'selected', event:'select'})
   const selected = ref('a'), calls = []
   const items = [

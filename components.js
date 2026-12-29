@@ -51,6 +51,25 @@ export const NTextView = {
   }
 }
 
+function pageCount(items, pageSize) {
+  if (!Array.isArray(items)) throw TypeError('Expected an array of items')
+  if (!Number.isInteger(pageSize) || pageSize < 1) throw RangeError('Invalid pageSize')
+  return Math.max(1, Math.ceil(items.length / pageSize))
+}
+
+// Custom views own the navigation state. Preserve the caller's row objects.
+export function pageSlice(items, pageIndex, pageSize) {
+  if (!Number.isInteger(pageIndex)) throw RangeError('Invalid pageIndex')
+  const count = pageCount(items, pageSize)
+  const index = Math.max(0, Math.min(pageIndex, count - 1))
+  const offset = index * pageSize
+  return {
+    items: items.slice(offset, offset + pageSize),
+    pageIndex: index, pageCount: count, offset,
+    hasPrevious: index > 0, hasNext: index + 1 < count
+  }
+}
+
 // Only call the row slot for the visible page. A scrolling container alone
 // would still allocate every interactive widget in the native window.
 export const NPagedList = {
@@ -66,10 +85,7 @@ export const NPagedList = {
   setup(p, { slots }) {
     if (!slots.default) throw TypeError('NPagedList requires a row slot')
     const page = ref(0)
-    const lastPage = () => {
-      if (!Number.isInteger(p.pageSize) || p.pageSize < 1) throw RangeError('Invalid pageSize')
-      return Math.max(0, Math.ceil(p.items.length / p.pageSize) - 1)
-    }
+    const lastPage = () => pageCount(p.items, p.pageSize) - 1
     watch(lastPage, last => { if (page.value > last) page.value = last })
     const move = (delta, label, disabled) => h('button', {
       height: 34, width: 115, disabled, onClick: () => {
@@ -77,20 +93,21 @@ export const NPagedList = {
       }
     }, label)
     return () => {
-      const last = lastPage(), offset = page.value * p.pageSize
+      const current = pageSlice(p.items, page.value, p.pageSize)
+      const paged = current.pageCount > 1
       const rows = []
-      for (let i=offset; i<Math.min(offset + p.pageSize, p.items.length); i++) {
-        rows.push(...slots.default({ item: p.items[i], index: i }))
+      for (let i=0; i<current.items.length; i++) {
+        rows.push(...slots.default({ item: current.items[i], index: current.offset + i }))
       }
       if (!p.items.length) rows.push(h('text', {}, p.emptyLabel))
       return h('column', { height: p.height, width: 'fill', gap: 4 }, [
-        h('column', { key: page.value, height: last ? Math.max(0, p.height - 42) : p.height,
+        h('column', { key: current.pageIndex, height: paged ? Math.max(0, p.height - 42) : p.height,
           width: 'fill', gap: p.gap, scroll: true }, rows),
-        last ? h('row', { height: 38, gap: 6, align: 'center' }, [
-          move(-1, p.previousLabel, !page.value),
+        paged ? h('row', { height: 38, gap: 6, align: 'center' }, [
+          move(-1, p.previousLabel, !current.hasPrevious),
           h('text', { width: 'fill', textAlign: 'center', fontSize: 14 },
-            (page.value + 1) + ' / ' + (last + 1)),
-          move(1, p.nextLabel, page.value === last)
+            (current.pageIndex + 1) + ' / ' + current.pageCount),
+          move(1, p.nextLabel, !current.hasNext)
         ]) : null
       ])
     }
