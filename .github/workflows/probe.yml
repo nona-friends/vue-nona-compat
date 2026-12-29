@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['**']
-    paths: ['*.js','*.mjs','package*.json','ci/query-timer.js','ci/build-query-timer.mjs','.github/workflows/probe.yml']
+    paths: ['*.js','*.mjs','package*.json','ci/query-timer.js','ci/Caption.vue','ci/build-query-timer.mjs','.github/workflows/probe.yml']
 permissions:
   contents: read
 jobs:

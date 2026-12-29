@@ -1,2 +1,5 @@
 import { buildApplication } from '../build.mjs'
-await buildApplication('ci/query-timer.js','out/query-timer.js',{options:{}})
+import { nativeProfile } from '../options.mjs'
+await buildApplication('ci/query-timer.js','out/query-timer.js',{
+  options:nativeProfile({elements:['caption-label'],textContent:true})
+})
