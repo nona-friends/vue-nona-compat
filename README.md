@@ -344,6 +344,38 @@ createApp(view, { width: 640, height: 480 }).mount()
 `onCommit(instance, root)` сообщает об изменении логического дерева.
 Для измерений нативной сцены используйте `onScene` в параметрах окна.
 
+При переключении режима редактора реактивный флаг может измениться раньше,
+чем в логическом дереве появится поле ввода. Чтобы выбрать режим при публикации
+дерева, передайте синхронную функцию `snapshot(instance, root)`.
+
+```js
+const editor = projectComponent(Editor, {
+  snapshot(vm, root) {
+    const field = visibleNodes(root).find(node => node.type === 'field')
+    return field ? { input: { ...field.props } } : { title: readText(root) }
+  },
+  render(root, vm, committed) {
+    if (!committed.input) return h('text', null, committed.title)
+    return h('entry', {
+      modelValue: committed.input.modelValue,
+      'onUpdate:modelValue': committed.input['onUpdate:modelValue']
+    })
+  }
+})
+```
+
+Адаптер вызывает `snapshot` при монтировании и при каждой следующей публикации
+логического дерева перед `onCommit`. У функционального компонента может
+отсутствовать `instance`. Для проверки наличия поля читайте `root`. Например,
+`mounted()` может уже изменить флаг во Vue, пока дерево ещё содержит прежнюю
+разметку. Каждый экземпляр хранит свой результат
+до следующей публикации или размонтирования. Повторная отрисовка внешнего
+компонента использует то же значение. Если логическое дерево уже меняется,
+адаптер сохраняет прежний вид до публикации дерева. Выбирайте примитивы или копируйте
+нужные данные. Адаптер передаёт результат как есть, поэтому реактивные ссылки
+остаются изменяемыми. Само дерево тоже остаётся изменяемым. Если параметр
+`snapshot` пропущен, у `render(root, vm)` по-прежнему два аргумента.
+
 Обе функции, `projectComponent` и `createTreeApp`, принимают необязательный
 параметр `rootProps`. Vue получает этот объект при создании приложения.
 Например, `rootProps: {title: 'Выбор', limit: 0, onSelect: selectItem}`

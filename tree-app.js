@@ -25,6 +25,7 @@ export function createTreeApp(component, { rootProps, configure, commit, dispose
       publish()
       return instance
     },
+    get pending() { return pending !== null },
     applied() { return nextTick().then(()=>pending) },
     unmount() {
       if(closed) return

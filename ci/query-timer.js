@@ -1,7 +1,31 @@
 import { h, ref, computed, nextTick, KeepAlive } from 'vue'
 import { pageSlice } from 'vue-nona-compat'
 import { createTreeApp } from 'vue-nona-compat/tree-app'
-import { hostTable, hostListbox, valueModel, readText, installQueries, useActivationScope } from 'vue-nona-compat/adapter'
+import { hostTable, hostListbox, valueModel, readText, installQueries, useActivationScope, projectComponent } from 'vue-nona-compat/adapter'
+
+async function checkProjection() {
+  const edit = ref(false), redraw = ref(0)
+  let captures = 0
+  const view = createTreeApp(projectComponent({
+    updated() { redraw.value++ },
+    render:() => edit.value ? h('field',{value:'draft'}) : h('summary',null,'closed')
+  },{
+    snapshot() { captures++; return edit.value },
+    render(root, vm, open) {
+      const node = root.children[0]
+      if (open !== (node.type === 'field')) throw Error('Wrong editor snapshot')
+      return h('text',{pass:redraw.value},open ? node.props.value : readText(node))
+    }
+  }))
+  const page = view.mount()
+  redraw.value++
+  edit.value = true
+  await nextTick()
+  await view.applied()
+  if (captures !== 2 || readText(page.$el) !== 'draft') throw Error('Missing field')
+  view.unmount()
+  console.log('PASS editor snapshot at logical tree commit')
+}
 
 async function checkTable() {
   const Table = hostTable({formatters:true, stateSlots:true})
@@ -239,7 +263,7 @@ const app = createTreeApp({
           if (!this.$apollo.queries.slow.loading) throw Error('Expected a queued request')
           app.unmount()
           if (this.$apollo.queries.slow || calls.length !== 1) throw Error('Pending request survived disposal')
-          checkModels().then(checkRestart).then(checkVisits).then(() => {
+          checkModels().then(checkRestart).then(checkVisits).then(checkProjection).then(() => {
             console.log('PASS activation scope across page changes')
             console.log('PASS selection changes within a visit')
             console.log('PASS one debounced request and timer disposal')
