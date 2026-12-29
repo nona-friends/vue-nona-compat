@@ -1,21 +1,26 @@
 import { parse, compileTemplate, rewriteDefault, babelParse, extractIdentifiers } from '@vue/compiler-sfc'
-import { parse as parseTemplate, transformModel, DOMDirectiveTransforms } from '@vue/compiler-dom'
+import { parse as parseTemplate, createInterpolation, transformModel, DOMDirectiveTransforms } from '@vue/compiler-dom'
 import { readFile } from 'node:fs/promises'
+
+const contentProperty = name => /^(textContent|innerHTML|outerHTML)$/i.test(name.replaceAll('-',''))
 
 // In a native host there is no browser default action or bubbling.
 // Accept those modifiers only if an adapter explicitly requests that policy.
 export function nativeProfile({elements=[], attributes={}, ignore=[], nativeEvents=false,
   modifiers=[], styles, legacyForKeys=false, keyEvents=false, renderScript=false, textInputModel=false,
-  componentModelModifiers=false, keyEventGuards=false} = {}) {
+  componentModelModifiers=false, keyEventGuards=false, textContent=false} = {}) {
   const bindings = { show:'shown', ...attributes }
   const directiveTransforms = {}
   for (const [name, key] of Object.entries(bindings)) {
-    if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(key) || ['innerHTML','outerHTML'].includes(key))
+    if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(key) || ['innerHTML','outerHTML'].includes(key) ||
+        (textContent && contentProperty(key)))
       throw Error('Unsafe host property '+key)
     directiveTransforms[name] = d => ({props:[{type:16, loc:d.loc,
       key:{ type:4, isStatic:true, content:key, constType:3, loc:d.loc },value:d.exp}]})
   }
   for (const name of ignore) directiveTransforms[name] = () => ({props:[]})
+  if (textContent && Object.hasOwn(directiveTransforms,'text'))
+    throw Error('Cannot map or ignore v-text with textContent enabled')
   if (textInputModel) {
     directiveTransforms.model = (dir,node,context) => node.tag==='input'
       ? transformModel(dir,node,context) : DOMDirectiveTransforms.model(dir,node,context)
@@ -32,7 +37,7 @@ export function nativeProfile({elements=[], attributes={}, ignore=[], nativeEven
       (nativeEvents && keyEventGuards && ['stop','prevent'].includes(m.content)))
   return {
     elements, styles, directiveTransforms, directives:Object.keys(directiveTransforms), inertGuard,
-    legacyForKeys, keyGuard, renderScript, textInputModel, componentModelModifiers,
+    legacyForKeys, keyGuard, renderScript, textInputModel, componentModelModifiers, textContent,
     modifiers:[...modifiers,...(nativeEvents ? ['stop','prevent','self'] : [])],
     transforms:[node => {
       if (!nativeEvents || node.type!==1) return
@@ -84,7 +89,10 @@ function moduleMarker(script, scriptOnly = false) {
 export function compileOptions(source, filename, profile = {}) {
   const {descriptor:d,errors} = parse(source,{filename})
   const fail = message => { throw Error(filename + ' ' + message) }
-  if(errors.length) fail(errors[0])
+  if(errors.length) {
+    const line=errors[0].loc?.start.line
+    fail(line ? 'line '+line+' '+errors[0] : errors[0])
+  }
   if((!d.template && !(d.script && profile.renderScript)) || d.scriptSetup || d.script?.lang || d.template?.lang ||
      d.script?.src || d.template?.src || d.customBlocks.length) fail('expected inline JS and template')
   if(d.styles.length) {
@@ -95,7 +103,7 @@ export function compileOptions(source, filename, profile = {}) {
   const tags = new Set(profile.elements || [])
   const isCustomElement = tag => tags.has(tag)
   const ast = parseTemplate(d.template.content,{isCustomElement,prefixIdentifiers:true})
-  let movedKey = false
+  let changed = false
   let usesKeys = false
   function normalizeKey(node, reject) {
     if (node.tag!=='template' || !node.props.some(p=>p.type===7 && p.name==='for')) return
@@ -109,12 +117,32 @@ export function compileOptions(source, filename, profile = {}) {
         ['for','if','else','else-if','slot'].includes(p.name))) reject(binding,'ambiguous key')
     node.props.push(binding)
     child.props.splice(child.props.indexOf(binding),1)
-    movedKey = true
+    changed = true
+  }
+  function normalizeText(node,reject) {
+    const text=node.props.find(p=>p.type===7 && p.name==='text')
+    if (!text) return
+    if (node.tagType!==0 || !tags.has(node.tag) || ['slot','template','component'].includes(node.tag)
+        || node.children.length || !text.exp?.content.trim() || text.arg || text.modifiers.length)
+      reject(text,text.loc.source)
+    for (const p of node.props) {
+      if (p===text) continue
+      const clash=p.type===6 ? contentProperty(p.name)
+        : p.name==='bind' ? !p.arg?.isStatic || contentProperty(p.arg.content)
+        : !['on','for','if','else-if','else','once','show'].includes(p.name)
+      if (clash) reject(p,'v-text with '+p.loc.source)
+    }
+    // Let Vue handle lexical scope and display conversion in its normal
+    // interpolation transform. No expression is serialized back to markup.
+    node.props.splice(node.props.indexOf(text),1)
+    node.children.push(createInterpolation(text.exp,text.loc))
+    changed = true
   }
   function visit(n) {
     if(n.type===1){
       const reject = (item, name) => fail('line '+(d.template.loc.start.line+item.loc.start.line-1)+' unsupported '+name)
       if(profile.legacyForKeys) normalizeKey(n,reject)
+      if(profile.textContent) normalizeText(n,reject)
       if (profile.textInputModel && n.tag==='input' && n.props.some(p=>p.type===7 && p.name==='model')) {
         for (const p of n.props) {
           const clash=p.type===6 ? ['value','modelValue','model-value'].includes(p.name) ||
@@ -141,7 +169,7 @@ export function compileOptions(source, filename, profile = {}) {
   }
   visit(ast)
   const result = compileTemplate({filename,id:'native',source:d.template.content,
-    ast:movedKey?ast:undefined,
+    ast:changed?ast:undefined,
     compilerOptions:{hoistStatic:false,isCustomElement,
       runtimeModuleName:usesKeys?'vue-nona-compat/keys':'vue',
       nodeTransforms: profile.transforms || [], directiveTransforms:profile.directiveTransforms || {}}})

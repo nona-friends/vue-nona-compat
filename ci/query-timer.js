@@ -2,6 +2,21 @@ import { h, ref, computed, nextTick, KeepAlive } from 'vue'
 import { pageSlice } from 'vue-nona-compat'
 import { createTreeApp } from 'vue-nona-compat/tree-app'
 import { hostTable, hostListbox, valueModel, readText, installQueries, useActivationScope, projectComponent } from 'vue-nona-compat/adapter'
+import Caption from './Caption.vue'
+
+async function checkPlainText() {
+  const value = ref('<b>Текст</b>')
+  const app = createTreeApp({render:() => h(Caption,{value:value.value})})
+  const vm = app.mount()
+  const node = vm.$el
+  if (readText(node) !== value.value || node.children.length || Object.keys(node.props).length)
+    throw Error('Expected literal text content')
+  value.value = 0
+  await app.applied()
+  if (vm.$el !== node || readText(node) !== '0') throw Error('Lost text update')
+  app.unmount()
+  console.log('PASS native v-text retains literal content and node identity')
+}
 
 async function checkProjection() {
   const edit = ref(false), redraw = ref(0)
@@ -263,7 +278,7 @@ const app = createTreeApp({
           if (!this.$apollo.queries.slow.loading) throw Error('Expected a queued request')
           app.unmount()
           if (this.$apollo.queries.slow || calls.length !== 1) throw Error('Pending request survived disposal')
-          checkModels().then(checkRestart).then(checkVisits).then(checkProjection).then(() => {
+          checkPlainText().then(checkModels).then(checkRestart).then(checkVisits).then(checkProjection).then(() => {
             console.log('PASS activation scope across page changes')
             console.log('PASS selection changes within a visit')
             console.log('PASS one debounced request and timer disposal')
