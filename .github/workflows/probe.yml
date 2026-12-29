@@ -32,7 +32,8 @@ jobs:
           node ci/build-query-timer.mjs
           node out/query-timer.js | tee out/query-control.log
           grep '^PASS ' out/query-control.log > out/query-control.txt
-          test "$(wc -l < out/query-control.txt)" -eq 13
+          test "$(wc -l < out/query-control.txt)" -eq 14
+          grep -Fxq 'PASS caught page failure, retained position and query restart' out/query-control.txt
           bash elf.sh out/query-timer.js 'PASS one debounced request and timer disposal'
           grep '^PASS ' out/log > out/query-native.txt
           diff -u out/query-control.txt out/query-native.txt

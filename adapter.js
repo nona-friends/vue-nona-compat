@@ -362,7 +362,15 @@ export function projectComponent(component, { rootProps, configure, render, snap
 }
 
 // Small opt-in query bindings. Transport, document loading and cache belong to the app.
-export function bindQueries(vm, client, specs) {
+function pageErrorMode({fetchMoreErrors = 'handle'} = {}) {
+  if (fetchMoreErrors !== 'handle' && fetchMoreErrors !== 'reject') {
+    throw new TypeError("fetchMoreErrors must be 'handle' or 'reject'")
+  }
+  return fetchMoreErrors
+}
+
+export function bindQueries(vm, client, specs, options) {
+  const pageErrors = pageErrorMode(options)
   const cleanup = new Set()
   const queries = client.queries || (client.queries = {})
   const evaluate = f => typeof f === 'function' ? f.call(vm) : f
@@ -508,7 +516,7 @@ export function bindQueries(vm, client, specs) {
           return result
         } catch (error) {
           if (!publishing && request !== continuation) return
-          if (!option.error) throw error
+          if (pageErrors === 'reject' || !option.error) throw error
           option.error.call(vm, error)
         } finally {
           if (request === continuation) continuation = undefined
@@ -662,7 +670,8 @@ export function bindQueries(vm, client, specs) {
 
 // Vue plugin for a shared transport. The query handles belong to the
 // component, so two mounted rows can both declare a query named "item".
-export function installQueries(app, transport) {
+export function installQueries(app, transport, options) {
+  const policy = {fetchMoreErrors:pageErrorMode(options)}
   if (typeof transport?.query !== 'function') throw TypeError('Expected a query transport')
   if ('$apollo' in app.config.globalProperties) throw Error('A query client is already installed')
   const strategies = app.config.optionMergeStrategies
@@ -705,7 +714,7 @@ export function installQueries(app, transport) {
           throw Error('Invalid or reserved query name')
         }
         added.get(key)?.()
-        added.set(key, bindQueries(this, this.$apollo, {[key]:option}))
+        added.set(key, bindQueries(this, this.$apollo, {[key]:option}, policy))
         return this.$apollo.queries[key]
       }
       onScopeDispose(() => {
@@ -716,7 +725,7 @@ export function installQueries(app, transport) {
     },
     created() {
       const specs = this.$options.apollo
-      if (specs) onScopeDispose(bindQueries(this, this.$apollo, specs))
+      if (specs) onScopeDispose(bindQueries(this, this.$apollo, specs, policy))
     }
   })
 }
