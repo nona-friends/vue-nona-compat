@@ -850,3 +850,230 @@ console.log('PASS per-component query factories, reactive variables and stale re
  }
  console.log('PASS nested item slots, row identity, inherited disabled state and reserved bindings')
 }
+
+{
+ const {mock}=await import('node:test')
+ const clock=mock.timers
+ const calls=[],loading=[],observers=[],streams=[],published=[],errors=[]
+ const term=ref('a'),skip=ref(false),interval=ref(10)
+ const transport={
+  query({variables}){return new Promise((resolve,reject)=>calls.push({variables,resolve,reject}))},
+  observe({pollInterval},refresh){
+   const source={pollInterval,refresh,closed:0}
+   observers.push(source)
+   return ()=>source.closed++
+  },
+  subscribe(){return {subscribe(callbacks){
+   const source={...callbacks,closed:0}
+   streams.push(source)
+   return {unsubscribe(){source.closed++}}
+  }}}
+ }
+ const tree=createTreeApp({
+  data:()=>({row:'initial'}),
+  apollo:{row:{query:'item',debounce:100,variables:()=>({term:term.value}),
+   skip:()=>skip.value,pollInterval:()=>interval.value,
+   watchLoading:value=>loading.push(value),result:({data})=>published.push(data.row),
+   error:e=>errors.push(e.message),
+   subscribeToMore:{document:'changed',updateQuery:(_,info)=>info.subscriptionData.data}
+  }},
+  render(){return h('text',null,this.row)}
+ },{configure(app){app.use(installQueries,transport)}})
+ const tick=async(ms=0)=>{clock.tick(ms);await nextTick();await nextTick()}
+ clock.enable({apis:['setTimeout']})
+ const vm=tree.mount(),handle=vm.$apollo.queries.row
+ try{
+  await tick(90)
+  handle.stop()
+  handle.stop()
+  assert.equal(handle.loading,false)
+  term.value='b'
+  await handle.refetch({term:'override'})
+  await tick(200)
+  assert.equal(calls.length,0)
+  assert.deepEqual(loading,[true,false])
+  skip.value=true
+  handle.start()
+  handle.start()
+  await tick()
+  await tick(100)
+  assert.equal(calls.length,0)
+  skip.value=false
+  await tick()
+  await tick(99)
+  assert.equal(calls.length,0)
+  await tick(1)
+  assert.deepEqual(calls[0].variables,{term:'b'})
+  calls[0].resolve({data:{row:'ready'}})
+  await tick()
+  const page=handle.fetchMore({variables:{after:1},updateQuery:()=>({row:'late page'})})
+  handle.stop()
+  interval.value=25
+  term.value='c'
+  observers[0].refresh()
+  streams[0].next({data:{row:'late event'}})
+  streams[0].error(Error('late error'))
+  await handle.fetchMore()
+  await tick(200)
+  assert.equal(calls.length,2)
+  assert.equal(observers[0].closed,1)
+  assert.equal(streams[0].closed,1)
+  assert.equal(vm.row,'ready')
+  handle.start()
+  handle.start()
+  await tick()
+  await tick(100)
+  assert.equal(calls.length,3)
+  assert.deepEqual(calls[2].variables,{term:'c'})
+  assert.deepEqual(observers.map(o=>o.pollInterval),[10,25])
+  calls[2].resolve({data:{row:'fresh'}})
+  await tick()
+  calls[1].resolve({data:{row:'stale'}})
+  await page
+  streams[1].next({data:{row:'live'}})
+  const stale=handle.refetch()
+  handle.stop()
+  handle.start()
+  term.value='d'
+  await tick()
+  calls[3].reject(Error('late failure'))
+  await stale
+  await tick(100)
+  assert.deepEqual(calls[4].variables,{term:'d'})
+  handle.stop()
+  calls[4].resolve({data:{row:'stale'}})
+  await tick()
+  assert.equal(vm.row,'live')
+  assert.deepEqual(errors,[])
+  assert.deepEqual(published,['ready','fresh','live'])
+  assert.ok(observers.every(o=>o.closed===1))
+  assert.ok(streams.every(o=>o.closed===1))
+ }finally{
+  tree.unmount()
+  clock.reset()
+ }
+ handle.start()
+ await handle.refetch()
+ await nextTick()
+ assert.equal(calls.length,5)
+ assert.equal(vm.$apollo.queries.row,undefined)
+ console.log('PASS query stop and restart, skip, debounce, cursor, observer, stream and disposal')
+}
+
+{
+ const calls=[],loading=[]
+ const tree=createTreeApp({
+  data:()=>({value:'initial'}),
+  apollo:{value:{query:'items',
+   watchLoading(value){
+    loading.push(value)
+    if(loading.length===1)this.$apollo.queries.value.stop()
+   },
+   result(){this.$apollo.queries.value.stop()}
+  }},
+  render(){return h('text',null,this.value)}
+ },{configure(app){app.use(installQueries,{
+  async query(){calls.push('query');return {data:{value:'done'}}}
+ })}})
+ const vm=tree.mount(),handle=vm.$apollo.queries.value
+ try{
+  assert.deepEqual(loading,[true,false])
+  assert.deepEqual(calls,[])
+  handle.start()
+  await tree.applied()
+  await handle.fetchMore()
+  assert.deepEqual(loading,[true,false,true,false])
+  assert.equal(vm.value,'done')
+  assert.equal(handle.loading,false)
+  assert.deepEqual(calls,['query'])
+ }finally{tree.unmount()}
+ console.log('PASS stop from loading and result callbacks cannot publish additional work')
+}
+
+{
+ const calls=[],released=[]
+ const tree=createTreeApp({
+  data:()=>({row:'initial'}),
+  render(){return h('text',null,this.row)}
+ })
+ const vm=tree.mount()
+ const transport={
+  observe({variables}){
+   if(variables.id===1)transport.queries.row.stop()
+   return ()=>released.push(variables.id)
+  },
+  async query({variables}){calls.push(variables.id);return {data:{row:variables.id}}}
+ }
+ const id=ref(1)
+ const dispose=bindQueries(vm,transport,{row:{
+  query:'row',variables:()=>({id:id.value}),
+  update(data){
+   if(data.row===2)transport.queries.row.stop()
+   return data.row
+  }
+ }})
+ const handle=transport.queries.row
+ try{
+  assert.deepEqual(released,[1])
+  assert.deepEqual(calls,[])
+  id.value=2
+  handle.start()
+  await tree.applied()
+  assert.equal(vm.row,'initial')
+  id.value=3
+  handle.start()
+  await tree.applied()
+  assert.equal(vm.row,3)
+  assert.deepEqual(calls,[2,3])
+ }finally{dispose();tree.unmount()}
+ assert.deepEqual(released,[1,2,3])
+ console.log('PASS stop during observer registration or update discards obsolete work')
+}
+
+{
+ const pending=[],loading=[]
+ let releases=0,restarted,failRelease=false
+ const tree=createTreeApp({
+  data:()=>({row:'initial'}),
+  render(){return h('text',null,this.row)}
+ })
+ const vm=tree.mount()
+ const transport={
+  query(){return new Promise(resolve=>pending.push(row=>resolve({data:{row}})))},
+  observe(){
+   return ()=>{
+    releases++
+    if(releases===1){
+     handle.start()
+     restarted=handle.refetch()
+    }else if(releases===2&&failRelease)throw Error('release failed')
+   }
+  }
+ }
+ const dispose=bindQueries(vm,transport,{row:{query:'item',watchLoading:v=>loading.push(v)}})
+ const handle=transport.queries.row
+ try{
+  handle.stop()
+  assert.equal(pending.length,2)
+  assert.equal(handle.loading,true,'stop must preserve the query started by observer cleanup')
+  pending[0]('first')
+  await nextTick()
+  assert.equal(vm.row,'initial')
+  assert.deepEqual(loading,[true])
+  failRelease=true
+  assert.throws(()=>handle.stop(),/release failed/)
+  assert.equal(handle.loading,false,'failed observer cleanup must still clear loading')
+  pending[1]('second')
+  await restarted
+  assert.equal(vm.row,'initial')
+  handle.start()
+  await nextTick()
+  assert.equal(pending.length,3)
+  pending[2]('fresh')
+  await tree.applied()
+  assert.equal(vm.row,'fresh')
+  assert.deepEqual(loading,[true,false,true,false])
+ }finally{dispose();tree.unmount()}
+ assert.equal(releases,3)
+ console.log('PASS observer cleanup can restart a query or throw without corrupting loading')
+}
