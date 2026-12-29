@@ -182,6 +182,62 @@ for(const value of ['type="file"','type="checkbox"',':type="kind"',':value="othe
 }
 console.log('PASS explicit logical text input model, standalone updates and unsafe type rejection')
 
+const plain=nativeProfile({elements:['span'],textContent:true})
+const caption='<template><span v-text="value" /></template>'
+assert.throws(()=>compileOptions(caption,'Strict.vue',nativeProfile({elements:['span']})),/Strict.vue line 1.*v-text/)
+for(const attributes of [{show:'textContent'},{note:'textcontent'},{note:'innerHtml'}]){
+  assert.doesNotThrow(()=>nativeProfile({attributes}))
+  assert.throws(()=>nativeProfile({attributes,textContent:true}),/Unsafe host property/)
+}
+for(const settings of [{ignore:['text']},{attributes:{text:'value'}}]){
+  assert.throws(()=>nativeProfile({...settings,textContent:true}),/v-text/)
+}
+async function textComponent(source) {
+  const code=compileOptions(source,'Caption.vue',plain)
+  assert.doesNotMatch(code,/textContent|innerHTML|withDirectives|runtime-dom/)
+  return (await import('data:text/javascript,'+encodeURIComponent(
+    code.replaceAll('"vue"',JSON.stringify(import.meta.resolve('@vue/runtime-core')))))).default
+}
+assert.throws(()=>compileOptions('<template>\n<span v-text="a" v-text="b"/>\n</template>','Conflict.vue',plain),
+  /Conflict.vue line 2.*Duplicate attribute/)
+const captions=createTreeApp({...await textComponent(caption),data:()=>({value:'<b>Чай & кофе</b>'})})
+const label=captions.mount(),hostLabel=label.$el
+assert.equal(hostLabel.text,'<b>Чай & кофе</b>')
+assert.equal(hostLabel.children.length,0)
+assert.deepEqual(hostLabel.props,{})
+for(const [value,expected] of [[null,''],[false,'false'],[0,'0'],['{{ title }}','{{ title }}']]){
+  label.value=value
+  await captions.applied()
+  assert.equal(label.$el,hostLabel)
+  assert.equal(hostLabel.text,expected)
+}
+captions.unmount()
+const scoped=await textComponent(`<template>
+  <n-scope v-slot="{ prefix }">
+    <span v-for="(row, i) in rows" :key="row.id" v-text="prefix + i + row.title"/>
+  </n-scope>
+</template>`)
+const list=createTreeApp({...scoped,components:{
+  'n-scope':{render(){return h('row',this.$slots.default({prefix:'№'}))}}
+},data:()=>({rows:[{id:1,title:'A'},{id:2,title:'B'}]})})
+const listVM=list.mount()
+const spans=()=>listVM.$el.children.filter(n=>n.type==='span')
+const originals=spans()
+assert.deepEqual(originals.map(n=>n.text),['№0A','№1B'])
+listVM.rows.reverse()
+await list.applied()
+assert.deepEqual(spans().map(n=>n.text),['№0B','№1A'])
+assert.equal(spans()[0],originals[1])
+list.unmount()
+for(const bad of ['<n-card v-text="value"/>','<div v-text="value"/>','<span v-text/>',
+  '<span v-text="  "/>','<span v-text.trim="value"/>','<span v-text:x="value"/>',
+  '<span v-text="value">old</span>','<span v-text="value"><span/></span>',
+  ...['textContent="x"',':text-content="other"','v-html="other"',':innerHTML="other"',
+    'v-bind="attrs"',':[key]="other"'].map(binding=>'<span v-text="value" '+binding+'/>')]){
+  assert.throws(()=>compileOptions('<template>\n'+bad+'</template>','BadText.vue',plain),/BadText.vue line 2/,bad)
+}
+console.log('PASS opt-in v-text updates plain host text and preserves keyed loops and slot scope')
+
 const sample='<template><n-search v-model.trim="term" v-model:limit.number="size"/></template>'
 const models=nativeProfile({componentModelModifiers:true,elements:['input'],textInputModel:true})
 assert.throws(()=>compileOptions(sample,'Strict.vue'),/Strict.vue line 1.*trim/)

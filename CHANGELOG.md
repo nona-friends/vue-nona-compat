@@ -1,3 +1,13 @@
+# v0.4.0 — Native lists, tables and safe actions
+
+- Use `pageSlice` for custom pagination and grouped list options with named model bindings. Tables can format fields and show loading and empty states through slots.
+- Share an application cache and call `getClient().refetchQueries(...)` through the query adapter. Pausing and restarting a query discards late results from an earlier request.
+- Keep handlers scoped to the current render. Use `guard.once()` to let only one action in a group run, including during a second click before the next render.
+- Use `snapshot` in `projectComponent` to capture the state of a committed logical tree for the corresponding view. Enable `textContent` in the native Options API profile to compile `v-text` as literal text.
+- Test window shortcuts by key and modifiers through `vue-nona-compat/testing`. The installed archive is checked separately from the source checkout.
+
+The target is Vue 3.5.22 on Nona v0.38.0, Ubuntu 24.04 x86-64 and GTK 4.14+. The application supplies data access. The GitHub release provides the package archive, two Linux executables, evidence, system requirements and SHA-256 checksums.
+
 # v0.3.0 — Retained pages, native controls and query lifetimes
 
 - Keep page state across navigation with Vue KeepAlive. Use `useActivationScope` to discard stale results after a page switch or a change to the selected item, even when the selection returns to its original value.

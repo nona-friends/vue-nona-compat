@@ -9,9 +9,13 @@ const assets = 'release'
 const evidence = 'verified'
 const packageJson = JSON.parse(await readFile('package.json', 'utf8'))
 const outputName = framework + '-ticket-desk-linux-x64'
-assert.equal(packageJson.version, '0.3.0')
+assert.equal(packageJson.name, framework + '-nona-compat')
+assert.equal(packageJson.version, '0.4.0')
 await mkdir(assets, {recursive:true})
 const checksum = async file => createHash('sha256').update(await readFile(file)).digest('hex')
+// Compare the exact release archive with both independent npm installs.
+const archive = await readFile(join(assets,packageJson.name + '-' + packageJson.version + '.tgz'))
+const integrity = 'sha512-' + createHash('sha512').update(archive).digest('base64')
 const observations = []
 for (const size of [250, 1000]) {
   const directory = join(evidence, framework + '-desk-' + size + '-evidence')
@@ -26,7 +30,9 @@ for (const size of [250, 1000]) {
   assert.equal(header.readUInt16LE(18), 62, 'ELF x86-64')
   const metrics = JSON.parse(await readFile(join(receipts,'metrics.json'),'utf8'))
   const consumerLock = JSON.parse(await readFile(join(receipts,'consumer-lock.json'),'utf8'))
-  assert.equal(consumerLock.packages['node_modules/' + packageJson.name].version, packageJson.version)
+  const installed = consumerLock.packages['node_modules/' + packageJson.name]
+  assert.equal(installed.version, packageJson.version)
+  assert.equal(installed.integrity, integrity, 'Package integrity mismatch for ' + size + ' records')
   const frameworkName = framework === 'vue' ? '@vue/runtime-core' : '@angular/core'
   const pinnedVersion = framework === 'vue' ? packageJson.dependencies[frameworkName] :
     JSON.parse(await readFile('matrix/18/package.json','utf8')).dependencies[frameworkName]
@@ -70,6 +76,7 @@ else for (const major of [18,19,20,21,22]) {
 }
 const manifest = {
   package: packageJson.name, version: packageJson.version, source_commit: process.env.GITHUB_SHA,
+  package_sha256: createHash('sha256').update(archive).digest('hex'),
   ref: process.env.GITHUB_REF_NAME, ci_run: process.env.GITHUB_RUN_ID,
   build_node: process.version, framework_versions: versions,
   nona: {version:'v0.38.0', sdk_sha256:'809bdfa515a4336709f30374910bfe43659636896a3dbec13ae4551160c70da5'},

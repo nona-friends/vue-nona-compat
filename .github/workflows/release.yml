@@ -1,7 +1,7 @@
-name: Release v0.3.0
+name: Release v0.4.0
 on:
   push:
-    tags: ['v0.3.0']
+    tags: ['v0.4.0']
   workflow_dispatch:
 permissions:
   contents: read
@@ -47,10 +47,10 @@ jobs:
           (cd release && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: release-vue-v0.3.0
+          name: release-vue-v0.4.0
           path: release/
   publish:
-    if: github.event_name == 'push' && github.ref == 'refs/tags/v0.3.0'
+    if: github.event_name == 'push' && github.ref == 'refs/tags/v0.4.0'
     needs: assemble
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -62,7 +62,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: release-vue-v0.3.0
+          name: release-vue-v0.4.0
           path: release
       - name: Publish the verified release and verify downloaded assets
         env:
@@ -73,7 +73,8 @@ jobs:
           (cd release && sha256sum -c SHA256SUMS)
           awk '/^# v/ && ++versions == 2 {exit} {print}' CHANGELOG.md > notes.md
           gh release create "$GITHUB_REF_NAME" release/* --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
-          gh release view "$GITHUB_REF_NAME" --json isDraft,tagName,url --jq 'if .isDraft or .tagName != "v0.3.0" then error("Invalid release") else .url end'
+          gh release view "$GITHUB_REF_NAME" --json isDraft,tagName,url --jq 'if .isDraft or .tagName != "v0.4.0" then error("Invalid release") else .url end'
           mkdir published
           gh release download "$GITHUB_REF_NAME" --dir published
+          cmp release/SHA256SUMS published/SHA256SUMS
           (cd published && sha256sum -c SHA256SUMS)

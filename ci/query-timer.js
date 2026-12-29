@@ -1,8 +1,88 @@
-import { h, ref, nextTick, KeepAlive } from 'vue'
+import { h, ref, computed, nextTick, KeepAlive } from 'vue'
+import { pageSlice } from 'vue-nona-compat'
 import { createTreeApp } from 'vue-nona-compat/tree-app'
-import { hostListbox, valueModel, readText, installQueries, useActivationScope } from 'vue-nona-compat/adapter'
+import { hostTable, hostListbox, valueModel, readText, installQueries, useActivationScope, projectComponent } from 'vue-nona-compat/adapter'
+import Caption from './Caption.vue'
+
+async function checkPlainText() {
+  const value = ref('<b>Текст</b>')
+  const app = createTreeApp({render:() => h(Caption,{value:value.value})})
+  const vm = app.mount()
+  const node = vm.$el
+  if (readText(node) !== value.value || node.children.length || Object.keys(node.props).length)
+    throw Error('Expected literal text content')
+  value.value = 0
+  await app.applied()
+  if (vm.$el !== node || readText(node) !== '0') throw Error('Lost text update')
+  app.unmount()
+  console.log('PASS native v-text retains literal content and node identity')
+}
+
+async function checkProjection() {
+  const edit = ref(false), redraw = ref(0)
+  let captures = 0
+  const view = createTreeApp(projectComponent({
+    updated() { redraw.value++ },
+    render:() => edit.value ? h('field',{value:'draft'}) : h('summary',null,'closed')
+  },{
+    snapshot() { captures++; return edit.value },
+    render(root, vm, open) {
+      const node = root.children[0]
+      if (open !== (node.type === 'field')) throw Error('Wrong editor snapshot')
+      return h('text',{pass:redraw.value},open ? node.props.value : readText(node))
+    }
+  }))
+  const page = view.mount()
+  redraw.value++
+  edit.value = true
+  await nextTick()
+  await view.applied()
+  if (captures !== 2 || readText(page.$el) !== 'draft') throw Error('Missing field')
+  view.unmount()
+  console.log('PASS editor snapshot at logical tree commit')
+}
+
+async function checkTable() {
+  const Table = hostTable({formatters:true, stateSlots:true})
+  const rows = ref([{id:7, n:3}]), busy = ref(true)
+  const app = createTreeApp({render() {
+    return h(Table,{items:rows.value,busy:busy.value,fields:[{key:'n',formatter:n=>n*2}]},{
+      'table-busy':()=>h('text',null,'Loading'),
+      empty:()=>h('text',null,'Empty'),
+      'cell(n)':({value,unformatted})=>h('text',null,value+'/'+unformatted)
+    })
+  }})
+  const vm = app.mount()
+  if (readText(vm.$el)!=='Loading') throw Error('Missing table progress')
+  busy.value = false
+  await nextTick()
+  if (readText(vm.$el)!=='6/3') throw Error('Missing formatted table value')
+  rows.value = []
+  await nextTick()
+  if (readText(vm.$el)!=='Empty') throw Error('Missing empty state')
+  app.unmount()
+  console.log('PASS table formatting, loading and empty states')
+}
+
+function checkPages() {
+  const rows = ref([{id:1},{id:2},{id:3}]).value
+  const page = computed(() => pageSlice(rows, 1, 2))
+  const end = page.value
+  if (end.items[0] !== rows[2] || end.offset !== 2 || end.hasNext || !end.hasPrevious)
+    throw Error('Wrong last page')
+  rows[2] = {id:4}
+  if (page.value.items[0].id !== 4) throw Error('Stale reactive row')
+  rows.pop()
+  const current = page.value
+  if (current.pageIndex !== 0 || current.pageCount !== 1 || current.items.length !== 2 ||
+      current.items[0] !== rows[0] || current.hasNext || current.hasPrevious)
+    throw Error('Lost rows after shrinking a list')
+  console.log('PASS page slice identity and shrink')
+}
 
 async function checkModels() {
+  checkPages()
+  await checkTable()
   const List = valueModel(hostListbox({grouped:true}), {prop:'selected', event:'select'})
   const selected = ref('a'), calls = []
   const items = [
@@ -32,6 +112,44 @@ async function checkModels() {
   if (calls.length !== 1 || calls[0] !== false || selected.value !== 'a')
     throw Error('Unexpected list event')
   console.log('PASS grouped item slots and named model listeners')
+}
+
+async function checkDecisions() {
+  const page = ref(1)
+  let choices, count = 0, presses = 0
+  const app = createTreeApp({ setup() {
+    const scope = useActivationScope()
+    return () => {
+      const guard = scope.beginRender(), decide = guard.once()
+      const current = page.value
+      choices = {
+        accept:decide(() => {
+          count++
+          choices.cancel()
+          page.value = current + 1
+          return current
+        }),
+        cancel:decide(() => { count-- }),
+        repeat:guard(() => { presses++ })
+      }
+      return h('button', {onClick:choices.accept}, String(current))
+    }
+  }})
+  app.mount()
+  await app.applied()
+  const initial = choices
+  if (initial.accept() !== 1 || initial.accept() !== undefined) throw Error('Repeated action')
+  initial.cancel()
+  initial.repeat()
+  initial.repeat()
+  if (count !== 1 || presses !== 2) throw Error('Unexpected decision or press count')
+  await app.applied()
+  if (choices.accept() !== 2 || count !== 2 || page.value !== 3) throw Error('Decision did not reset')
+  await app.applied()
+  app.unmount()
+  choices.cancel()
+  if (count !== 2) throw Error('Decision after close')
+  console.log('PASS one decision per group and repeated ordinary presses')
 }
 
 async function checkVisits() {
@@ -87,6 +205,7 @@ async function checkVisits() {
   pages.unmount()
   if (last() || open('!') !== undefined) throw Error('Closed page accepted work')
   console.log('PASS render handler replacement and disposal')
+  await checkDecisions()
 }
 
 async function checkRestart() {
@@ -131,6 +250,8 @@ const cache = {
   evict() { this.value = null }
 }
 const text = ref('a'), calls = []
+const refreshOptions = {include:['read']}
+let refreshes = 0
 const app = createTreeApp({
   data:() => ({value:'', slow:null}),
   apollo:{
@@ -149,11 +270,15 @@ const app = createTreeApp({
           client.cache.evict()
           if (cache.value !== null || calls.length !== 1) throw Error('Unexpected cache effect')
           console.log('PASS application cache identity and eviction')
+          if (this.$apollo.getClient() !== client || refreshes ||
+              client.refetchQueries(refreshOptions) !== 'updated' || refreshes !== 1)
+            throw Error('Lost application refresh')
+          console.log('PASS explicit query client refresh')
           this.$apollo.addSmartQuery('slow',{query:'read', debounce:30000, variables:()=>({term:'cancel'})})
           if (!this.$apollo.queries.slow.loading) throw Error('Expected a queued request')
           app.unmount()
           if (this.$apollo.queries.slow || calls.length !== 1) throw Error('Pending request survived disposal')
-          checkModels().then(checkRestart).then(checkVisits).then(() => {
+          checkPlainText().then(checkModels).then(checkRestart).then(checkVisits).then(checkProjection).then(() => {
             console.log('PASS activation scope across page changes')
             console.log('PASS selection changes within a visit')
             console.log('PASS one debounced request and timer disposal')
@@ -166,6 +291,11 @@ const app = createTreeApp({
 },{configure(a){
   a.use(installQueries,{
     cache,
+    refetchQueries(args) {
+      if (this.cache !== cache || args !== refreshOptions) throw Error('Unexpected refresh request')
+      refreshes++
+      return 'updated'
+    },
     query({variables}) {
       calls.push(variables.term)
       return Promise.resolve({data:{value:variables.term}})

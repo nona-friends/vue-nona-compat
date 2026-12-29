@@ -45,12 +45,21 @@ export function useActivationScope({ invalidateOn } = {}) {
   function beginRender() {
     const current = capture()
     latest = current
-    return handler => {
+    function wrap(handler, group) {
       if (typeof handler !== 'function') throw new TypeError('Expected a render handler')
       return function (...args) {
-        if (latest === current && current()) return Reflect.apply(handler, this, args)
+        if (latest !== current || !current() || group?.used) return
+        // Consume before dispatch, including synchronous reentry and errors.
+        if (group) group.used = true
+        return Reflect.apply(handler, this, args)
       }
     }
+    const guard = handler => wrap(handler)
+    guard.once = () => {
+      const group = { used:false }
+      return handler => wrap(handler, group)
+    }
+    return guard
   }
   return {
     get active() { return state.value.active },
@@ -228,6 +237,7 @@ export function hostListbox({notifySelect=false, grouped=false} = {}) {
 
 // Build semantic, keyed rows for a projector. Layout stays in the native view.
 export function hostTable({rowKey=item=>item.id,localPaging=false,localSort=false,
+  formatters=false,stateSlots=false,
   sortValue=(item,key)=>item[key]} = {}) {
   return {inheritAttrs:false, setup(_, {attrs, slots}) {
     const expanded = new WeakMap()
@@ -269,6 +279,11 @@ export function hostTable({rowKey=item=>item.id,localPaging=false,localSort=fals
         Object.assign(props, {page,perPage,totalRows:rows.length})
         rows = rows.slice(offset,offset+perPage)
       }
+      // Slots replace the body, keeping the table's sorting and paging API.
+      if (stateSlots) {
+        const body = attrs.busy ? slots['table-busy'] : !rows.length && slots.empty
+        if (body) return h('host-table', props, body())
+      }
       return h('host-table', props, rows.map((item,index) => {
         const key = rowKey(item,index)
         if (key == null) throw Error('Missing table row key at '+index)
@@ -279,10 +294,12 @@ export function hostTable({rowKey=item=>item.id,localPaging=false,localSort=fals
           details = {detailsShowing:open.value, toggleDetails:() => { open.value = !open.value }}
         }
         const cells = fields.map(field => {
-          const value = item[field.key]
+          const unformatted = item[field.key]
+          const value = formatters && typeof field.formatter === 'function'
+            ? field.formatter(unformatted,field.key,item) : unformatted
           const slot = slots['cell('+field.key+')'] || slots['cell()']
           return h('host-cell', {key:field.key,field},
-            slot ? slot({item,field,index,value,...details}) : String(value ?? ''))
+            slot ? slot({item,field,index,value,...(formatters ? {unformatted} : {}),...details}) : String(value ?? ''))
         })
         if (details?.detailsShowing) {
           cells.push(h('host-details', {}, slots['row-details']({item,index,...details})))
@@ -309,19 +326,38 @@ export function readText(root) {
 }
 
 // Render the logical component through the same runtime as the native shell.
-export function projectComponent(component, { rootProps, configure, render, onCommit, dispose }) {
+export function projectComponent(component, { rootProps, configure, render, snapshot, onCommit, dispose }) {
   return { setup() {
     const current = shallowRef(null)
-    let instance
+    let instance, committed, lastView, mounted = false
+    function publish(root) {
+      if (snapshot) committed = snapshot(instance, root)
+      onCommit?.(instance, root)
+    }
     const logical = createTreeApp(component, { rootProps, configure, dispose, commit(root) {
       if (current.value === root) triggerRef(current)
       else current.value = root
-      if (instance) onCommit?.(instance, root)
+      if (mounted) publish(root)
     }})
-    onUnmounted(() => logical.unmount())
+    onUnmounted(() => {
+      mounted = false
+      lastView = committed = undefined
+      logical.unmount()
+    })
+    // The initial commit runs inside mount(), before its proxy is available.
     instance = logical.mount()
-    onCommit?.(instance, current.value)
-    return () => render(current.value, instance)
+    // Functional roots can mount successfully without an instance proxy.
+    mounted = true
+    publish(current.value)
+    if (!snapshot) return () => render(current.value, instance)
+    return () => {
+      const root = current.value
+      // An updated hook may redraw the outer view after the inner host has
+      // patched this mutable root, before the batched commit is published.
+      // Keep the last view until triggerRef above delivers that publication.
+      if (!logical.pending) lastView = render(root, instance, committed)
+      return lastView
+    }
   }}
 }
 
@@ -637,11 +673,17 @@ export function installQueries(app, transport) {
       const {cache} = transport
       const hasCache = cache !== null && typeof cache === 'object'
       const canRead = typeof transport.readQuery === 'function'
-      if (hasCache || canRead) {
+      const canRefetch = typeof transport.refetchQueries === 'function'
+      if (hasCache || canRead || canRefetch) {
         const defaultClient = {}
         if (hasCache) defaultClient.cache = cache
         if (canRead) defaultClient.readQuery = args => transport.readQuery(args)
+        if (canRefetch) defaultClient.refetchQueries = args => transport.refetchQueries(args)
         this.$apollo.provider = {defaultClient, clients:{defaultClient}}
+        this.$apollo.getClient = (name = 'defaultClient') => {
+          if (name !== 'defaultClient') throw Error('Unknown query client')
+          return defaultClient
+        }
       }
       if (typeof transport.observe === 'function') {
         this.$apollo.observe = (args,refresh) => transport.observe(args,refresh)

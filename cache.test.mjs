@@ -52,7 +52,8 @@ function withCache(cache, options={}) {
     },
     render() { return h('text', null, 'edit') }
   }, {configure(a){ a.use(installQueries, transport) }})
-  return {app, provider:app.mount().$apollo.provider, calls:() => queries, transport}
+  const apollo = app.mount().$apollo
+  return {app, apollo, provider:apollo.provider, calls:() => queries, transport}
 }
 function localCache() {
   const entries = new Map([[4,'demo']])
@@ -98,9 +99,57 @@ try {
   await nextTick()
   assert.equal(store.readQuery(request), 'updated')
   assert.equal(second.cache.readQuery(request), 'demo')
-  for (const item of disabled) assert.equal(item.provider, undefined)
+  assert.equal(one.apollo.getClient(), first)
+  assert.equal(first.refetchQueries, undefined)
+  for (const item of disabled) {
+    assert.equal(item.provider, undefined)
+    assert.equal(item.apollo.getClient, undefined)
+  }
   for (const item of [one, two, ...disabled]) assert.equal(item.calls(), 0)
   console.log('PASS application cache identity, explicit eviction, aliases, isolation and no implicit fetch')
 } finally {
   for (const item of [one, two, ...disabled]) item.app.unmount()
+}
+
+// Refresh is explicit. The application decides which queries and scopes to refresh.
+const document = Object.freeze({name:'items'})
+const options = { include:[document] }
+const result = Promise.resolve(['fresh'])
+const failure = Error('offline')
+const seen = []
+const refresh = withCache(null, {
+  mutate(args) { return args },
+  refetchQueries(args) {
+    assert.equal(this, refresh.transport)
+    seen.push(args)
+    return args === options ? result : Promise.reject(failure)
+  }
+})
+const other = withCache(localCache(), {
+  refetchQueries() { return 'another app' }
+})
+const unavailable = withCache(null, {refetchQueries:true})
+try {
+  const update = { mutation:'save', refetchQueries:[document] }
+  assert.equal(refresh.apollo.mutate(update), update)
+  assert.deepEqual(seen, [])
+  const client = refresh.apollo.getClient()
+  assert.equal(client, refresh.provider.defaultClient)
+  assert.equal(client, refresh.provider.clients.defaultClient)
+  assert.equal(client, refresh.apollo.getClient('defaultClient'))
+  assert.throws(() => refresh.apollo.getClient('other'), /Unknown query client/)
+  assert.equal(client.query, undefined)
+  assert.equal(client.cache, undefined)
+  assert.equal(client.readQuery, undefined)
+  assert.equal(client.refetchQueries(options), result)
+  assert.equal(seen[0], options)
+  assert.equal(seen[0].include[0], document)
+  assert.equal(other.apollo.getClient().refetchQueries(options), 'another app')
+  await assert.rejects(client.refetchQueries({include:[]}), error => error === failure)
+  assert.equal(unavailable.apollo.getClient, undefined)
+  assert.equal(seen.length, 2)
+  assert.equal(refresh.calls() + other.calls() + unavailable.calls(), 0)
+  console.log('PASS explicit client refresh, identity, receiver, rejection and app isolation')
+} finally {
+  for (const item of [refresh, other, unavailable]) item.app.unmount()
 }
