@@ -1,7 +1,29 @@
 import { h, ref, computed, nextTick, KeepAlive } from 'vue'
 import { pageSlice } from 'vue-nona-compat'
 import { createTreeApp } from 'vue-nona-compat/tree-app'
-import { hostListbox, valueModel, readText, installQueries, useActivationScope } from 'vue-nona-compat/adapter'
+import { hostTable, hostListbox, valueModel, readText, installQueries, useActivationScope } from 'vue-nona-compat/adapter'
+
+async function checkTable() {
+  const Table = hostTable({formatters:true, stateSlots:true})
+  const rows = ref([{id:7, n:3}]), busy = ref(true)
+  const app = createTreeApp({render() {
+    return h(Table,{items:rows.value,busy:busy.value,fields:[{key:'n',formatter:n=>n*2}]},{
+      'table-busy':()=>h('text',null,'Loading'),
+      empty:()=>h('text',null,'Empty'),
+      'cell(n)':({value,unformatted})=>h('text',null,value+'/'+unformatted)
+    })
+  }})
+  const vm = app.mount()
+  if (readText(vm.$el)!=='Loading') throw Error('Missing table progress')
+  busy.value = false
+  await nextTick()
+  if (readText(vm.$el)!=='6/3') throw Error('Missing formatted table value')
+  rows.value = []
+  await nextTick()
+  if (readText(vm.$el)!=='Empty') throw Error('Missing empty state')
+  app.unmount()
+  console.log('PASS table formatting, loading and empty states')
+}
 
 function checkPages() {
   const rows = ref([{id:1},{id:2},{id:3}]).value
@@ -21,6 +43,7 @@ function checkPages() {
 
 async function checkModels() {
   checkPages()
+  await checkTable()
   const List = valueModel(hostListbox({grouped:true}), {prop:'selected', event:'select'})
   const selected = ref('a'), calls = []
   const items = [

@@ -241,6 +241,74 @@ await grid.applied()
 assert.equal(body().length,0)
 grid.unmount()
 console.log('PASS table scoped cells, missing slot, zero value, keyed reorder and refreshed index')
+{
+ const Table=hostTable({formatters:true,stateSlots:true,localPaging:true,localSort:true})
+ const loading=ref(true), page=ref(1), unit=ref('km')
+ const sample=Object.freeze([{id:10,distance:12},{id:20,distance:2}].map(Object.freeze))
+ const formatted=[], values=[]
+ const fields=[
+  {key:'distance', sortable:true, formatter(value,key,row){
+   formatted.push([value,key,row])
+   return value+' '+unit.value
+  }},
+  {key:'id', formatter:id=>id===20?false:0},
+  {key:'other', formatter:()=>null}
+ ]
+ const app=createTreeApp({render(){return h(Table,
+  {fields,items:sample,busy:loading.value,currentPage:page.value,perPage:1},{
+   'table-busy':()=>h('busy',{},'Loading'),
+   empty:()=>h('empty',{},'No entries'),
+   'cell(distance)':({item,value,unformatted,index})=>{
+    values.push([item,value,unformatted,index])
+    return h('amount',{},value)
+   }
+  })}})
+ const vm=app.mount()
+ try {
+  assert.equal(readText(vm.$el),'Loading')
+  assert.equal(vm.$el.type,'host-table')
+  assert.deepEqual(formatted,[])
+  loading.value=false
+  await app.applied()
+  assert.deepEqual(formatted,[[12,'distance',sample[0]]])
+  assert.deepEqual(values,[[sample[0],'12 km',12,0]])
+  assert.equal(readText(vm.$el),'12 km 0')
+  vm.$el.props.onSort('distance')
+  await app.applied()
+  assert.equal(readText(vm.$el),'2 km false')
+  assert.equal(vm.$el.children[0].props.item,sample[1])
+  assert.equal(formatted.length,2)
+  const retained=vm.$el.children[0]
+  unit.value='m'
+  await app.applied()
+  assert.equal(vm.$el.children[0],retained)
+  assert.equal(readText(vm.$el),'2 m false')
+  page.value=3
+  await app.applied()
+  assert.equal(readText(vm.$el),'No entries')
+  assert.equal(vm.$el.props.totalRows,2)
+  loading.value=true
+  await app.applied()
+  assert.equal(readText(vm.$el),'Loading')
+  assert.equal(formatted.length,3)
+ } finally { app.unmount() }
+ for(const enabled of [false,true]){
+  const Single=enabled?hostTable({formatters:true}):hostTable()
+  const data=ref([{id:1,n:5}])
+  const example=createTreeApp({render(){return h(Single,
+   {fields:[{key:'n',formatter:n=>n*2}],items:data.value,busy:true},{
+    'table-busy':()=>h('busy'),empty:()=>h('empty'),
+    'cell()':p=>h('number',{},String(p.value))
+   })}})
+  const root=example.mount()
+  assert.equal(readText(root.$el),enabled?'10':'5')
+  data.value=[]
+  await example.applied()
+  assert.equal(root.$el.children.length,0)
+  example.unmount()
+ }
+ console.log('PASS table field formatting after paging, raw values, generic slots, loading and empty states')
+}
 const object=Object.freeze({id:7,title:'Read only',_showDetails:true})
 const list=ref([object,{id:8,title:'Second'}])
 const detailsTree=createTreeApp({render(){
