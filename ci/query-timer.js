@@ -1,6 +1,38 @@
 import { h, ref, nextTick, KeepAlive } from 'vue'
 import { createTreeApp } from 'vue-nona-compat/tree-app'
-import { installQueries, useActivationScope } from 'vue-nona-compat/adapter'
+import { hostListbox, valueModel, readText, installQueries, useActivationScope } from 'vue-nona-compat/adapter'
+
+async function checkModels() {
+  const List = valueModel(hostListbox({grouped:true}), {prop:'selected', event:'select'})
+  const selected = ref('a'), calls = []
+  const items = [
+    {text:'Closed',disabled:true,options:[{options:[{value:'x'}]}]},
+    {text:'Open',options:[{value:'a'}, {value:false}]}
+  ]
+  const app = createTreeApp({render:() => h(List,{
+    items, modelValue:selected.value,
+    onSelect:value => calls.push(value),
+    'onUpdate:modelValue':value => { selected.value = value }
+  },{'list-item':({item,selected}) => h('text',null,selected ? String(item.value) : '-')})})
+  const vm = app.mount()
+  const choose = vm.$el.props.onChoose
+  if (vm.$el.props.groups[2].start !== 1 || readText(vm.$el.children[1]) !== 'a')
+    throw Error('Invalid grouped projection')
+  choose(0)
+  choose(2)
+  await app.applied()
+  choose(1)
+  if (selected.value !== false || readText(vm.$el.children[2]) !== 'false')
+    throw Error('Lost selected row after list update')
+  selected.value = 'a'
+  await app.applied()
+  const old = vm.$el.props.onChoose
+  app.unmount()
+  old(2)
+  if (calls.length !== 1 || calls[0] !== false || selected.value !== 'a')
+    throw Error('Unexpected list event')
+  console.log('PASS grouped item slots and named model listeners')
+}
 
 async function checkVisits() {
   const show = ref(true), selected = ref('first')
@@ -66,7 +98,7 @@ const app = createTreeApp({
           if (!this.$apollo.queries.slow.loading) throw Error('Expected a queued request')
           app.unmount()
           if (this.$apollo.queries.slow || calls.length !== 1) throw Error('Pending request survived disposal')
-          checkVisits().then(() => {
+          checkModels().then(checkVisits).then(() => {
             console.log('PASS activation scope across page changes')
             console.log('PASS selection changes within a visit')
             console.log('PASS one debounced request and timer disposal')
