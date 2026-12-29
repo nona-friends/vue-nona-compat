@@ -228,6 +228,7 @@ export function hostListbox({notifySelect=false, grouped=false} = {}) {
 
 // Build semantic, keyed rows for a projector. Layout stays in the native view.
 export function hostTable({rowKey=item=>item.id,localPaging=false,localSort=false,
+  formatters=false,stateSlots=false,
   sortValue=(item,key)=>item[key]} = {}) {
   return {inheritAttrs:false, setup(_, {attrs, slots}) {
     const expanded = new WeakMap()
@@ -269,6 +270,11 @@ export function hostTable({rowKey=item=>item.id,localPaging=false,localSort=fals
         Object.assign(props, {page,perPage,totalRows:rows.length})
         rows = rows.slice(offset,offset+perPage)
       }
+      // Slots replace the body, keeping the table's sorting and paging API.
+      if (stateSlots) {
+        const body = attrs.busy ? slots['table-busy'] : !rows.length && slots.empty
+        if (body) return h('host-table', props, body())
+      }
       return h('host-table', props, rows.map((item,index) => {
         const key = rowKey(item,index)
         if (key == null) throw Error('Missing table row key at '+index)
@@ -279,10 +285,12 @@ export function hostTable({rowKey=item=>item.id,localPaging=false,localSort=fals
           details = {detailsShowing:open.value, toggleDetails:() => { open.value = !open.value }}
         }
         const cells = fields.map(field => {
-          const value = item[field.key]
+          const unformatted = item[field.key]
+          const value = formatters && typeof field.formatter === 'function'
+            ? field.formatter(unformatted,field.key,item) : unformatted
           const slot = slots['cell('+field.key+')'] || slots['cell()']
           return h('host-cell', {key:field.key,field},
-            slot ? slot({item,field,index,value,...details}) : String(value ?? ''))
+            slot ? slot({item,field,index,value,...(formatters ? {unformatted} : {}),...details}) : String(value ?? ''))
         })
         if (details?.detailsShowing) {
           cells.push(h('host-details', {}, slots['row-details']({item,index,...details})))
