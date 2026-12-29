@@ -37,6 +37,35 @@ const selected = ref(null)
 со страницы её виджеты освобождаются. Команда `node paged-list.test.mjs` проверяет
 переходы и число подписок на тестовом адаптере.
 
+### Своя навигация по списку
+
+Если у списка свои кнопки или номер страницы хранится вне компонента,
+используйте `pageSlice(items, pageIndex, pageSize)` из `vue-nona-compat`.
+
+```js
+import { computed, ref } from 'vue'
+import { pageSlice } from 'vue-nona-compat'
+
+const rows = ref(['A', 'B', 'C', 'D', 'E'])
+const index = ref(0)
+const page = computed(() => pageSlice(rows.value, index.value, 4))
+function next() {
+  if (page.value.hasNext) index.value = page.value.pageIndex + 1
+}
+```
+
+`items` должен быть массивом, `pageIndex` целым числом с отсчётом от нуля,
+`pageSize` положительным целым числом. Результат содержит новый массив
+`items` с исходными объектами строк. Для индекса строки во всей выборке
+прибавьте к её позиции на странице значение `offset`. Для кнопок используйте
+`hasPrevious` и `hasNext`.
+
+`pageIndex` в результате ограничен первой и последней доступными страницами.
+`pageCount` равен единице даже для пустого списка, обе кнопки в этом случае
+недоступны. Функция оставляет входные данные и запрошенный индекс без изменений.
+Если после удаления последней строки страницы нужно запомнить переход назад,
+сохраните `index.value = page.value.pageIndex` в обработчике удаления.
+
 ## Многострочный ввод
 
 ```vue
