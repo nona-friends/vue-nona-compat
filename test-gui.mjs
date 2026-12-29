@@ -28,24 +28,36 @@ export function createTestGui() {
     }
   }
   class Window {
-    constructor(opts) { window = this; this.opts = opts }
+    constructor(opts) { window = this; this.opts = opts; this.shortcuts = [] }
     setRoot(el) { this.root = el; return this }
     open() {}
     addShortcut(key, modifiers, callback) {
-      this.shortcut = callback
-      return () => { this.shortcut = null }
+      const binding = {key, modifiers, callback}
+      this.shortcuts.push(binding)
+      return () => {
+        const index = this.shortcuts.indexOf(binding)
+        if (index !== -1) this.shortcuts.splice(index, 1)
+      }
     }
     dispose() { this.dead = true }
   }
   const gui = { Window, Element }
   return {
     gui,
-    shortcut: () => window.shortcut(),
+    shortcut(key, modifiers) {
+      if (!window || window.dead) return false
+      if (!arguments.length) return window.shortcuts.at(-1)?.callback.call(window)
+      const binding = window.shortcuts.findLast(s => s.key === key && s.modifiers === modifiers)
+      if (!binding) return false
+      binding.callback.call(window)
+      return true
+    },
     all: type => window.root.all(type),
     subscriptions: () => subscriptions,
     close() {
       window.opts.onEvent({ type: 'close' })
       assert.equal(subscriptions, 0)
+      assert.equal(window.shortcuts.length, 0, 'Unreleased window shortcuts')
     }
   }
 }
