@@ -60,13 +60,17 @@ export function useActivationScope({ invalidateOn } = {}) {
   }
 }
 
-// Bridge an individual value/input component without changing model semantics globally.
-export function valueModel(component) {
+// Map one explicit component contract without changing model semantics globally.
+export function valueModel(component, {prop='value', event='input'} = {}) {
+  const simple = name => typeof name === 'string' && /^[a-z][a-zA-Z0-9]*$/.test(name)
+  if (!simple(prop) || !simple(event) || /^(?:key|ref|is|class|style|constructor|on[A-Z0-9].*)$/.test(prop) ||
+      /^(?:vnode[A-Z])|Once$/.test(event)) throw TypeError('Invalid component model binding')
+  const listener = 'on' + event[0].toUpperCase() + event.slice(1)
   return {
     inheritAttrs:false, props:['modelValue'], emits:['update:modelValue'],
     setup(props, {attrs, emit, slots}) {
-      const onInput = value => emit('update:modelValue', value)
-      return () => h(component, mergeProps(attrs, {value:props.modelValue, onInput}), slots)
+      const update = value => emit('update:modelValue', value)
+      return () => h(component, mergeProps(attrs, {[prop]:props.modelValue, [listener]:update}), slots)
     }
   }
 }
@@ -157,8 +161,30 @@ export function hostTabs({activeByTab=false} = {}) {
   return {Tabs,Tab}
 }
 
+// Number only selectable rows. Group headers and empty groups use no index.
+function projectGroups(source) {
+  const groups = [], items = [], ancestors = new Set()
+  function visit(options, disabled, depth) {
+    if (!Array.isArray(options) || ancestors.has(options)) throw TypeError('Expected acyclic option arrays')
+    ancestors.add(options)
+    for (const option of options) {
+      if (option?.options !== undefined) {
+        const group = {group:option, start:items.length, count:0, depth}
+        groups.push(group)
+        visit(option.options, disabled || option.disabled, depth + 1)
+        group.count = items.length - group.start
+      } else {
+        items.push(disabled ? {...option, disabled:true} : option)
+      }
+    }
+    ancestors.delete(options)
+  }
+  visit(source, false, 0)
+  return {items, groups}
+}
+
 // Preserve an explicit null option before the renderer removes null-valued props.
-export function hostListbox({notifySelect=false} = {}) {
+export function hostListbox({notifySelect=false, grouped=false} = {}) {
   return {inheritAttrs:false, emits:['select','update:modelValue','shown'], setup(_, {attrs, slots, emit, expose}) {
     let generation = 0, disposed = false
     const disabled = () => disposed || attrs.disabled === true || attrs.disabled === ''
@@ -167,7 +193,9 @@ export function hostListbox({notifySelect=false} = {}) {
     onScopeDispose(() => { disposed = true; generation++ })
     return () => {
       const current = ++generation
-      const {items, multiple} = attrs
+      const projection = grouped ? projectGroups(attrs.items ?? []) : {}
+      const {multiple} = attrs
+      const items = grouped ? projection.items : attrs.items
       const multi = multiple === '' || multiple === true
       const model = 'modelValue' in attrs
       const value = model ? attrs.modelValue : attrs.selected
@@ -184,9 +212,14 @@ export function hostListbox({notifySelect=false} = {}) {
         emit(model ? 'update:modelValue' : 'select', next)
         if (notifySelect && model && !disposed) emit('select', next)
       }
-      return h('host-listbox', {...attrs, selectedValues, onChoose,
+      return h('host-listbox', {...attrs, ...projection, selectedValues, onChoose,
         onShown:() => { if (current === generation) open() }}, [
         ...(slots.default?.() ?? []),
+        ...(grouped && slots['list-item'] ? items.map((item,index) => {
+          const selected = selectedValues.includes(item.value)
+          const key = typeof item.value + ':' + String(item.value)
+          return h('host-option', {key,item,index,selected}, slots['list-item']({item,index,selected}))
+        }) : []),
         ...(slots.footer ? [h('footer',{},slots.footer())] : [])
       ])
     }

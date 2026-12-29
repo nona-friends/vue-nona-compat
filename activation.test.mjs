@@ -329,3 +329,50 @@ for (const kind of ['ref', 'getter', 'list']) {
   assert.deepEqual(results, ['new'])
 }
 console.log('PASS activation scope invalidation by ref, getter and multiple sources')
+
+{
+  const driver = createTestGui()
+  const calls = []
+  const view = application(driver.gui, {render:() => h('text',null,'Editor')})
+  view.mount()
+  view.addShortcut(0xff0d,4,() => calls.push('save'))
+  view.addShortcut(0xff0d,5,() => calls.push('publish'))
+  view.addShortcut(0xff1b,0,() => calls.push('cancel'))
+  const saved = driver.shortcut(0xff0d,4)
+  assert.deepEqual(calls, ['save'])
+  assert.equal(saved, true)
+  assert.equal(driver.shortcut(0xff0d,5), true)
+  assert.equal(driver.shortcut(0xff1b,4), false)
+  assert.equal(driver.shortcut(0xff0d,0), false)
+  assert.equal(driver.shortcut(0xff1b,0), true)
+  driver.shortcut()
+  assert.deepEqual(calls, ['save','publish','cancel','cancel'])
+  driver.close()
+  assert.equal(driver.shortcut(0xff0d,4), false)
+  assert.equal(driver.shortcut(0xff0d,5), false)
+  assert.equal(driver.shortcut(0xff1b,0), false)
+  assert.equal(calls.length, 4)
+}
+{
+  const driver = createTestGui()
+  const win = new driver.gui.Window({})
+  const calls = []
+  const first = win.addShortcut(1,0,function () {
+    assert.equal(this,win)
+    calls.push('first')
+  })
+  const second = win.addShortcut(1,0,function () {
+    assert.equal(this,win)
+    calls.push('second')
+    return 'latest'
+  })
+  assert.equal(driver.shortcut(1,0),true)
+  assert.equal(driver.shortcut(),'latest')
+  second()
+  second()
+  assert.equal(driver.shortcut(1,0),true)
+  first()
+  assert.equal(driver.shortcut(1,0),false)
+  assert.deepEqual(calls,['second','second','first'])
+}
+console.log('PASS test shortcuts select exact keys and modifiers and release on close')
