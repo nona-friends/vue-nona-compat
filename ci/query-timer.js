@@ -75,6 +75,44 @@ async function checkModels() {
   console.log('PASS grouped item slots and named model listeners')
 }
 
+async function checkDecisions() {
+  const page = ref(1)
+  let choices, count = 0, presses = 0
+  const app = createTreeApp({ setup() {
+    const scope = useActivationScope()
+    return () => {
+      const guard = scope.beginRender(), decide = guard.once()
+      const current = page.value
+      choices = {
+        accept:decide(() => {
+          count++
+          choices.cancel()
+          page.value = current + 1
+          return current
+        }),
+        cancel:decide(() => { count-- }),
+        repeat:guard(() => { presses++ })
+      }
+      return h('button', {onClick:choices.accept}, String(current))
+    }
+  }})
+  app.mount()
+  await app.applied()
+  const initial = choices
+  if (initial.accept() !== 1 || initial.accept() !== undefined) throw Error('Repeated action')
+  initial.cancel()
+  initial.repeat()
+  initial.repeat()
+  if (count !== 1 || presses !== 2) throw Error('Unexpected decision or press count')
+  await app.applied()
+  if (choices.accept() !== 2 || count !== 2 || page.value !== 3) throw Error('Decision did not reset')
+  await app.applied()
+  app.unmount()
+  choices.cancel()
+  if (count !== 2) throw Error('Decision after close')
+  console.log('PASS one decision per group and repeated ordinary presses')
+}
+
 async function checkVisits() {
   const show = ref(true), selected = ref('first')
   const row = ref('A')
@@ -128,6 +166,7 @@ async function checkVisits() {
   pages.unmount()
   if (last() || open('!') !== undefined) throw Error('Closed page accepted work')
   console.log('PASS render handler replacement and disposal')
+  await checkDecisions()
 }
 
 async function checkRestart() {

@@ -164,6 +164,88 @@ nested.unmount()
 assert.equal(childScope.active, false)
 console.log('PASS activation scope across initial mount, returns, eviction, close and direct unmount')
 
+// One confirmation or cancellation can win before Vue draws the next scene.
+{
+  const visible = ref(true), selection = ref('A'), version = ref(0)
+  const calls = []
+  let actions
+  const Editor = { setup() {
+    const scope = useActivationScope({ invalidateOn:selection })
+    return () => {
+      const guard = scope.beginRender()
+      const confirm = guard.once(), choose = guard.once()
+      const label = selection.value + version.value
+      actions = {
+        guard, confirm,
+        save:confirm(function (...args) {
+          calls.push([label, this, ...args])
+          actions.cancel()
+          return this
+        }),
+        cancel:confirm(() => calls.push('cancel')),
+        next:choose(() => calls.push('next')),
+        back:choose(() => calls.push('back')),
+        ordinary:guard(() => calls.push('ordinary'))
+      }
+      return h('button', { onClick:actions.save }, label)
+    }
+  }}
+  const Other = { render:() => h('text', null, 'Other') }
+  const pages = createTreeApp({
+    render:() => h(KeepAlive, null, () => h(visible.value ? Editor : Other))
+  })
+  pages.mount()
+  await pages.applied()
+  const receiver = {}, original = actions
+  assert.throws(() => original.confirm(false), TypeError)
+  assert.equal(original.save.call(receiver, 3, 8), receiver)
+  assert.equal(original.save(), undefined)
+  assert.equal(original.cancel(), undefined)
+  original.next()
+  original.back()
+  original.ordinary()
+  original.ordinary()
+  assert.deepEqual(calls, [['A0', receiver, 3, 8], 'next', 'ordinary', 'ordinary'])
+
+  const later = original.guard.once()(() => 'expired')
+  version.value++
+  await pages.applied()
+  assert.equal(later(), undefined)
+  assert.equal(original.guard.once()(() => 'old')(), undefined)
+  actions.cancel()
+  assert.equal(actions.save(), undefined)
+  assert.equal(calls.at(-1), 'cancel')
+  const reject = actions.guard.once(), fail = new Error('failed')
+  assert.throws(reject(() => { throw fail }), error => error === fail)
+  assert.equal(reject(() => 'retry')(), undefined)
+  const asyncGroup = actions.guard.once()
+  const result = Promise.reject(fail)
+  const first = asyncGroup(() => result)()
+  assert.equal(first, result)
+  assert.equal(asyncGroup(() => 'too early')(), undefined)
+  await assert.rejects(first, error => error === fail)
+  assert.equal(asyncGroup(() => 'too late')(), undefined)
+
+  const old = actions.next
+  selection.value = 'B'
+  selection.value = 'A'
+  assert.equal(old(), undefined)
+  await pages.applied()
+  const fromActive = actions.save
+  visible.value = false
+  await pages.applied()
+  assert.equal(fromActive(), undefined)
+  visible.value = true
+  await pages.applied()
+  assert.equal(fromActive(), undefined)
+  assert.equal(actions.save.call(receiver), receiver)
+  const removed = actions.back
+  pages.unmount()
+  assert.equal(removed(), undefined)
+  assert.equal(calls.length, 6)
+}
+console.log('PASS independent decision groups, reentry, errors and retained pages')
+
 // One retained view can replace every row without changing its route or selection.
 {
   const shown = ref(true), selection = ref('items'), row = ref('first')
