@@ -36,38 +36,57 @@ async function checkModels() {
 
 async function checkVisits() {
   const show = ref(true), selected = ref('first')
-  let scope, first, mounts = 0
+  const row = ref('A')
+  let scope, first, open, mounts = 0
   const Editor = {setup() {
     mounts++
     scope = useActivationScope({ invalidateOn: selected })
     first = scope.capture()
-    return () => h('text',null,'Editor')
+    return () => {
+      const wrap = scope.beginRender()
+      const id = row.value
+      return h('button', { onClick: wrap(suffix => id + suffix) }, id)
+    }
   }}
   const List = {render:() => h('text',null,'List')}
   const pages = createTreeApp({
     render:() => h(KeepAlive,null,() => h(show.value ? Editor : List))
-  })
+  }, {commit(root) {
+    const button = root.children.find(node => node.type === 'button')
+    if (button) open = button.props.onClick
+  }})
   pages.mount()
   await nextTick()
-  if (!first()) throw Error('Lost first activation')
+  if (!first() || open('!') !== 'A!') throw Error('Lost first activation')
+  const original = open
+  row.value = 'B'
+  await pages.applied()
+  if (original('!') !== undefined || open('!') !== 'B!' || !first())
+    throw Error('Unexpected handler lifetime after redraw')
+  const beforeHide = open
   show.value = false
   await nextTick()
   const hidden = scope.capture()
   if (first() || hidden()) throw Error('Inactive page accepted work')
   show.value = true
   await nextTick()
-  const current = scope.capture()
+  await pages.applied()
+  if (beforeHide('!') !== undefined || open('!') !== 'B!') throw Error('Invalid handler after return')
+  const current = scope.capture(), beforeChange = open
   if (mounts !== 1 || first() || hidden() || !current() || scope.revision !== 1)
     throw Error('Restored page accepted stale work')
   selected.value = 'second'
   selected.value = 'first'
-  if (current() || !scope.active || scope.revision !== 1)
+  if (beforeChange('!') !== undefined || current() || !scope.active || scope.revision !== 1)
     throw Error('An outdated selection survived same-tick changes')
   const last = scope.capture()
   await nextTick()
   if (!last() || current()) throw Error('Unexpected selection after update')
+  await pages.applied()
+  if (open('!') !== 'B!') throw Error('Missing current action')
   pages.unmount()
-  if (last()) throw Error('Closed page accepted work')
+  if (last() || open('!') !== undefined) throw Error('Closed page accepted work')
+  console.log('PASS render handler replacement and disposal')
 }
 
 const cache = {
