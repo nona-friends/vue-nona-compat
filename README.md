@@ -4,6 +4,23 @@
 и Vue 3.5.22. [Контракт](SPEC.md) описывает конечную цель.
 [Результаты и ограничения](REPORT.md).
 
+## Установка v0.4.0
+
+Скачайте [архив пакета](https://github.com/nona-friends/vue-nona-compat/releases/download/v0.4.0/vue-nona-compat-0.4.0.tgz)
+и [контрольные суммы](https://github.com/nona-friends/vue-nona-compat/releases/download/v0.4.0/SHA256SUMS)
+из одного выпуска. Из каталога своего проекта выполните
+
+```sh
+grep -F '  vue-nona-compat-0.4.0.tgz' SHA256SUMS | sha256sum -c -
+npm install ./vue-nona-compat-0.4.0.tgz
+```
+
+Приложение импортирует `createApp` и компоненты из `vue-nona-compat`,
+а `ref`, `computed` и другие функции Vue из `vue`. Сборщик пакета направляет
+импорты Vue в одну копию `@vue/runtime-core`. Nona компилирует полученный
+JavaScript в ELF. Для запуска нужны системные библиотеки GTK.
+[Что изменилось в v0.4.0](https://github.com/nona-friends/vue-nona-compat/releases/tag/v0.4.0).
+
 ## Постраничный список
 
 ```vue
@@ -883,12 +900,12 @@ const apollo = {
 ### Подключение из своего проекта
 
 Из checkout этой версии выполните `npm ci`, затем `npm pack`.
-Скопируйте полученный архив `vue-nona-compat-0.3.0.tgz` в новый проект.
+Скопируйте полученный архив `vue-nona-compat-0.4.0.tgz` в новый проект.
 В новом каталоге выполните:
 
 ```sh
 npm init -y
-npm install ./vue-nona-compat-0.3.0.tgz
+npm install ./vue-nona-compat-0.4.0.tgz
 npx --no-install vue-nona-build entry.js bundle.js
 # Ubuntu 24.04 x64 with GTK installed:
 npx --no-install vue-nona-build entry.js app --elf

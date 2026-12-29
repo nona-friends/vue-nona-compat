@@ -17,7 +17,15 @@ if (framework === 'angular') {
     await copyFile('matrix/' + major + '/package.json', resolve(directory,'matrix',String(major),'package.json'))
   }
 }
-// Synthetic validator fixture only. This is deliberately not a runnable ELF.
+// Synthetic bytes exercise the validator without running a compiler or npm pack.
+const packageJson = JSON.parse(await readFile(resolve(directory,'package.json'),'utf8'))
+const archiveName = packageJson.name + '-' + packageJson.version + '.tgz'
+const archivePath = resolve(directory,'release',archiveName)
+const archive = Buffer.from('synthetic package archive')
+const integrity = 'sha512-' + createHash('sha512').update(archive).digest('base64')
+const packageHash = createHash('sha256').update(archive).digest('hex')
+await mkdir(resolve(directory,'release'))
+await writeFile(archivePath,archive)
 const header = Buffer.alloc(64)
 header.set([0x7f,0x45,0x4c,0x46,2])
 header.writeUInt16LE(62,18)
@@ -31,12 +39,11 @@ for (const size of [250,1000]) {
   await writeFile(resolve(base,'receipts','metrics.json'),JSON.stringify({records:size,samples:30,native_editor_cycles:size===250?100:0}))
   await writeFile(resolve(base,'receipts','desktop.log'),'PASS native desk scenario and responsiveness\n')
   await writeFile(resolve(base,'receipts','events.log'),'closed\n')
-  const packageJson = JSON.parse(await readFile(resolve(directory,'package.json'),'utf8'))
   const frameworkName = framework === 'vue' ? '@vue/runtime-core' : '@angular/core'
   const version = framework === 'vue' ? packageJson.dependencies[frameworkName] :
     JSON.parse(await readFile(resolve(directory,'matrix/18/package.json'),'utf8')).dependencies[frameworkName]
   await writeFile(resolve(base,'receipts','consumer-lock.json'), JSON.stringify({packages:{
-    ['node_modules/' + packageJson.name]:{version:packageJson.version},
+    ['node_modules/' + packageJson.name]:{version:packageJson.version,integrity},
     ['node_modules/' + frameworkName]:{version}
   }}))
 }
@@ -58,8 +65,30 @@ function assemble() {
 const good = assemble()
 assert.equal(good.status,0,good.stderr)
 assert.ok((await readdir(resolve(directory,'release'))).includes('SHA256SUMS'))
-assert.match(await readFile(resolve(directory,'release','SHA256SUMS'),'utf8'), /build-manifest\.json/)
+const sums = await readFile(resolve(directory,'release','SHA256SUMS'),'utf8')
+assert.match(sums, /build-manifest\.json/)
+assert.ok(sums.split('\n').includes(packageHash + '  ' + archiveName))
+const manifest = JSON.parse(await readFile(resolve(directory,'release','build-manifest.json'),'utf8'))
+assert.equal(manifest.package_sha256,packageHash)
 assert.equal(JSON.parse(await readFile(resolve(directory,'release','test-report.json'),'utf8')).adapter.sha256,sha)
+await writeFile(archivePath,'substituted package archive')
+const substituted = assemble()
+assert.notEqual(substituted.status,0)
+assert.match(substituted.stderr,/Package integrity mismatch/)
+await writeFile(archivePath,archive)
+for (const size of [250,1000]) {
+  const lockPath = resolve(directory,'verified',framework + '-desk-' + size + '-evidence','receipts','consumer-lock.json')
+  const original = await readFile(lockPath,'utf8')
+  const lock = JSON.parse(original)
+  const installed = lock.packages['node_modules/' + packageJson.name]
+  if (size === 250) delete installed.integrity
+  else installed.integrity = 'sha512-' + createHash('sha512').update(header).digest('base64')
+  await writeFile(lockPath,JSON.stringify(lock))
+  const invalid = assemble()
+  assert.notEqual(invalid.status,0)
+  assert.match(invalid.stderr,new RegExp('Package integrity mismatch for ' + size + ' records'))
+  await writeFile(lockPath,original)
+}
 await writeFile(resolve(adapter,'events.log'),'ready\nTypeError: sample\nclosed\n')
 const failedAdapter=assemble()
 assert.notEqual(failedAdapter.status,0)
