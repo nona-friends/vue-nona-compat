@@ -309,19 +309,38 @@ export function readText(root) {
 }
 
 // Render the logical component through the same runtime as the native shell.
-export function projectComponent(component, { rootProps, configure, render, onCommit, dispose }) {
+export function projectComponent(component, { rootProps, configure, render, snapshot, onCommit, dispose }) {
   return { setup() {
     const current = shallowRef(null)
-    let instance
+    let instance, committed, lastView, mounted = false
+    function publish(root) {
+      if (snapshot) committed = snapshot(instance, root)
+      onCommit?.(instance, root)
+    }
     const logical = createTreeApp(component, { rootProps, configure, dispose, commit(root) {
       if (current.value === root) triggerRef(current)
       else current.value = root
-      if (instance) onCommit?.(instance, root)
+      if (mounted) publish(root)
     }})
-    onUnmounted(() => logical.unmount())
+    onUnmounted(() => {
+      mounted = false
+      lastView = committed = undefined
+      logical.unmount()
+    })
+    // The initial commit runs inside mount(), before its proxy is available.
     instance = logical.mount()
-    onCommit?.(instance, current.value)
-    return () => render(current.value, instance)
+    // Functional roots can mount successfully without an instance proxy.
+    mounted = true
+    publish(current.value)
+    if (!snapshot) return () => render(current.value, instance)
+    return () => {
+      const root = current.value
+      // An updated hook may redraw the outer view after the inner host has
+      // patched this mutable root, before the batched commit is published.
+      // Keep the last view until triggerRef above delivers that publication.
+      if (!logical.pending) lastView = render(root, instance, committed)
+      return lastView
+    }
   }}
 }
 

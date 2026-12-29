@@ -77,6 +77,118 @@ assert.equal(pageHost.all('button')[0].props.text,'Choice Choice')
 pageHost.all('button')[0].events.activate()
 assert.deepEqual(picked,[0])
 seeded.unmount()
+{
+ const redraw=ref(0),edited=ref(false),events=[],frames=[],owners=[]
+ let releases=0
+ const Inspector=projectComponent({
+  data(){return {id:owners.length,caption:'initial'}},
+  created(){owners.push(this)},
+  // An external render may also be scheduled after the inner renderer
+  // changes the same mutable root but before its publication.
+  updated(){redraw.value++},
+  render(){return this.id===0&&edited.value?h('field',{value:this.caption}):h('summary',null,this.caption)}
+ },{
+  snapshot(vm,root){
+   events.push(['capture',vm.id,root.children[0].type])
+   return {id:vm.id,edit:vm.id===0&&edited.value,caption:vm.caption}
+  },
+  onCommit(vm,root){
+   events.push(['commit',vm.id,root.children[0].type])
+  },
+  render(root,vm,committed){
+   const pass=redraw.value
+   assert.ok(committed)
+   assert.equal(committed.id,vm.id)
+   // An unrelated redraw can run before the inner app switches the field.
+   const field=visibleNodes(root).find(n=>n.type==='field')
+   assert.equal(Boolean(field),committed.edit)
+   const caption=committed.edit?field.props.value:readText(root)
+   assert.equal(caption,committed.caption)
+   frames.push({pass,committed})
+   return h('text',null,caption)
+  },
+  dispose(){releases++}
+ })
+ const outer=createTreeApp({render:()=>h('box',{},[h(Inspector),h(Inspector)])})
+ const vm=outer.mount()
+ assert.deepEqual(events,[['capture',0,'summary'],['commit',0,'summary'],
+                          ['capture',1,'summary'],['commit',1,'summary']])
+ const initial=frames.map(f=>f.committed)
+ redraw.value++
+ edited.value=true
+ owners[0].caption='draft'
+ // Let the nested renderer schedule its publication before waiting on the outer tree.
+ await nextTick()
+ await outer.applied()
+ assert.equal(frames[2].pass,1)
+ assert.equal(frames[2].committed,initial[0])
+ assert.equal(frames[3].committed,initial[1])
+ assert.deepEqual(frames.at(-1).committed,{id:0,edit:true,caption:'draft'})
+ assert.equal(readText(vm.$el),'draft initial')
+ assert.deepEqual(events.slice(4),[['capture',0,'field'],['commit',0,'field']])
+ owners[1].caption='pending'
+ await nextTick()
+ outer.unmount()
+ await nextTick()
+ assert.equal(releases,2)
+ assert.equal(events.length,6)
+ console.log('PASS committed editor snapshots, sibling isolation, outer redraw and disposal')
+}
+{
+ for(const value of [false,0,'',null,undefined]){
+  const args=[]
+  for(const options of [{},{snapshot:()=>value}]){
+   const view=createTreeApp(projectComponent({render:()=>h('row')},{
+    ...options,render(...params){args.push(params.slice(2));return h('text')}
+   }))
+   view.mount()
+   view.unmount()
+  }
+  assert.deepEqual(args,[[],[value]])
+ }
+ console.log('PASS snapshot result identity and optional render argument')
+}
+{
+ const caption=ref('first'),values=[]
+ const view=createTreeApp(projectComponent(()=>h('text',null,caption.value),{
+  snapshot(_vm,root){return readText(root)},
+  render(root,_vm,value){
+   assert.equal(value,readText(root))
+   values.push(value)
+   return h('text',null,value)
+  }
+ }))
+ view.mount()
+ caption.value='second'
+ await nextTick()
+ await view.applied()
+ view.unmount()
+ assert.deepEqual(values,['first','second'])
+ console.log('PASS functional root changes publish new snapshots')
+}
+{
+ const frames=[]
+ const view=createTreeApp(projectComponent({
+  data:()=>({edit:false}),
+  mounted(){this.edit=true},
+  render(){return this.edit?h('field',{modelValue:'updated'}):h('summary',null,'old')}
+ },{
+  snapshot(vm,root){
+   const field=visibleNodes(root).find(n=>n.type==='field')
+   return field?{input:{...field.props}}:{title:readText(root)}
+  },
+  render(_root,vm,value){
+   frames.push([vm.edit,value.input?.modelValue??value.title])
+   return h('text',null,frames.at(-1)[1])
+  }
+ }))
+ view.mount()
+ await nextTick()
+ await view.applied()
+ view.unmount()
+ assert.deepEqual(frames,[[true,'old'],[true,'updated']])
+ console.log('PASS tree-derived visibility when mounted changes reactive state')
+}
 const params=ref(0),calls=[],loading=[]
 let instance,stop
 const api={query(opts){return new Promise(resolve=>calls.push({opts,resolve}))}}
