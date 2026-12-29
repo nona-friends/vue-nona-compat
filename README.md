@@ -647,9 +647,35 @@ client.cache.evict({ id: this.id })
 ```
 
 Методы `client.cache.readQuery` и `client.readQuery` задаются независимо.
-Для второго нужен метод `transport.readQuery`. Если нет ни объекта кэша,
-ни этого метода, свойство `provider` не создаётся. Полный клиент Apollo
-в пакет не входит.
+Для второго нужен метод `transport.readQuery`.
+
+### Обновление данных после изменения записи
+
+Если транспорт реализует `refetchQueries`, компонент может запросить обновление
+у приложения. Например, после успешного сохранения формы можно перечитать список.
+
+```js
+app.use(installQueries, {
+  query,
+  refetchQueries({ include }) {
+    return Promise.all(include.map(document => refreshList(document)))
+  }
+})
+
+// В методе компонента
+await this.$apollo.getClient().refetchQueries({ include: [listDocument] })
+```
+
+Приложение предоставляет `query`, `refreshList` и документ `listDocument`. Оно
+определяет, какие данные обновлять, и передаёт их компонентам. Адаптер передаёт
+исходный аргумент, сохраняет `this` транспорта и возвращает результат как есть,
+включая отклонённый Promise. Вызов `mutate` сам по себе обновление не запускает.
+
+`getClient()` и `getClient('defaultClient')` возвращают тот же объект, что и
+`provider.defaultClient`. Другое имя вызывает ошибку. При наличии хотя бы одной
+возможности (`cache`, `readQuery` или `refetchQueries`) создаются `provider`
+и `getClient`. Каждый метод доступен только при поддержке транспортом.
+Полный клиент Apollo в пакет не входит.
 
 Транспорт может предоставить `observe(args, refresh)` для уведомлений об
 изменениях. В `args` передаются параметры запроса и `pollInterval` в

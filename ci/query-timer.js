@@ -131,6 +131,8 @@ const cache = {
   evict() { this.value = null }
 }
 const text = ref('a'), calls = []
+const refreshOptions = {include:['read']}
+let refreshes = 0
 const app = createTreeApp({
   data:() => ({value:'', slow:null}),
   apollo:{
@@ -149,6 +151,10 @@ const app = createTreeApp({
           client.cache.evict()
           if (cache.value !== null || calls.length !== 1) throw Error('Unexpected cache effect')
           console.log('PASS application cache identity and eviction')
+          if (this.$apollo.getClient() !== client || refreshes ||
+              client.refetchQueries(refreshOptions) !== 'updated' || refreshes !== 1)
+            throw Error('Lost application refresh')
+          console.log('PASS explicit query client refresh')
           this.$apollo.addSmartQuery('slow',{query:'read', debounce:30000, variables:()=>({term:'cancel'})})
           if (!this.$apollo.queries.slow.loading) throw Error('Expected a queued request')
           app.unmount()
@@ -166,6 +172,11 @@ const app = createTreeApp({
 },{configure(a){
   a.use(installQueries,{
     cache,
+    refetchQueries(args) {
+      if (this.cache !== cache || args !== refreshOptions) throw Error('Unexpected refresh request')
+      refreshes++
+      return 'updated'
+    },
     query({variables}) {
       calls.push(variables.term)
       return Promise.resolve({data:{value:variables.term}})
