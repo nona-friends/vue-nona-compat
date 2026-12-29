@@ -164,6 +164,84 @@ nested.unmount()
 assert.equal(childScope.active, false)
 console.log('PASS activation scope across initial mount, returns, eviction, close and direct unmount')
 
+// One retained view can replace every row without changing its route or selection.
+{
+  const shown = ref(true), selection = ref('items'), row = ref('first')
+  const calls = [], responses = []
+  let view, handlers, oldFactory
+  const Table = {
+    setup() {
+      view = useActivationScope({ invalidateOn: selection })
+      return () => {
+        const guard = view.beginRender()
+        oldFactory = guard
+        const value = row.value
+        return h('button', {
+          onClick: guard(function (prefix, suffix) {
+            calls.push(value)
+            return this.id + prefix + value + suffix
+          }),
+          onCancel: guard(() => value)
+        }, value)
+      }
+    }
+  }
+  const shell = createTreeApp({
+    render: () => h(KeepAlive, null, () => h(shown.value ? Table : Empty))
+  }, { commit(root) {
+    const button = root.children.find(n => n.type === 'button')
+    if (button) handlers = { ...button.props }
+  } })
+  shell.mount()
+  await shell.applied()
+  const initial = handlers, bindFirst = oldFactory
+  const pending = begin(view, responses)
+  assert.throws(() => bindFirst(undefined), TypeError)
+  assert.equal(initial.onClick.call({ id:'a' }, ':', '!'), 'a:first!')
+  assert.equal(initial.onCancel(), 'first')
+  const shadowed = Object.assign(function (suffix) { return this.id + suffix }, { apply: null })
+  assert.equal(bindFirst(shadowed).call({ id:'active' }, '!'), 'active!')
+  const fail = bindFirst(() => { throw Error('application error') })
+  assert.throws(fail, /application error/)
+
+  row.value = 'second'
+  assert.equal(initial.onCancel(), 'first', 'ordinary ref changes wait for the next render')
+  await shell.applied()
+  assert.equal(initial.onClick(), undefined)
+  assert.equal(initial.onCancel(), undefined)
+  assert.equal(fail(), undefined)
+  assert.equal(bindFirst(() => 'late')(), undefined)
+  assert.equal(handlers.onClick.call({ id:'b' }, '/', '?'), 'b/second?')
+  assert.deepEqual(calls, ['first', 'second'])
+  await pending('same visit')
+  assert.deepEqual(responses, ['same visit'], 'a render must not cancel an unrelated read')
+  const second = handlers.onCancel
+  selection.value = 'other'
+  selection.value = 'items'
+  assert.equal(second(), undefined, 'invalidateOn takes effect synchronously')
+  await shell.applied()
+  assert.equal(second(), undefined)
+  assert.equal(handlers.onCancel(), 'second')
+  assert.equal(view.revision, 0)
+
+  const previous = handlers.onCancel
+  shown.value = false
+  await shell.applied()
+  assert.equal(previous(), undefined)
+  const hidden = view.beginRender()(() => 'hidden')
+  shown.value = true
+  await shell.applied()
+  assert.equal(previous(), undefined)
+  assert.equal(hidden(), undefined)
+  assert.equal(handlers.onCancel(), 'second')
+  assert.equal(view.revision, 1)
+  const fresh = handlers.onCancel
+  shell.unmount()
+  assert.equal(fresh(), undefined)
+  assert.equal(view.beginRender()(() => 'unmounted')(), undefined)
+  console.log('PASS render handlers expire on redraw, selection change, deactivation and close')
+}
+
 for (const kind of ['ref', 'getter', 'list']) {
   const activeTab = ref('A'), sort = ref('asc'), shown = ref(true)
   const results = [], changes = []
@@ -251,3 +329,50 @@ for (const kind of ['ref', 'getter', 'list']) {
   assert.deepEqual(results, ['new'])
 }
 console.log('PASS activation scope invalidation by ref, getter and multiple sources')
+
+{
+  const driver = createTestGui()
+  const calls = []
+  const view = application(driver.gui, {render:() => h('text',null,'Editor')})
+  view.mount()
+  view.addShortcut(0xff0d,4,() => calls.push('save'))
+  view.addShortcut(0xff0d,5,() => calls.push('publish'))
+  view.addShortcut(0xff1b,0,() => calls.push('cancel'))
+  const saved = driver.shortcut(0xff0d,4)
+  assert.deepEqual(calls, ['save'])
+  assert.equal(saved, true)
+  assert.equal(driver.shortcut(0xff0d,5), true)
+  assert.equal(driver.shortcut(0xff1b,4), false)
+  assert.equal(driver.shortcut(0xff0d,0), false)
+  assert.equal(driver.shortcut(0xff1b,0), true)
+  driver.shortcut()
+  assert.deepEqual(calls, ['save','publish','cancel','cancel'])
+  driver.close()
+  assert.equal(driver.shortcut(0xff0d,4), false)
+  assert.equal(driver.shortcut(0xff0d,5), false)
+  assert.equal(driver.shortcut(0xff1b,0), false)
+  assert.equal(calls.length, 4)
+}
+{
+  const driver = createTestGui()
+  const win = new driver.gui.Window({})
+  const calls = []
+  const first = win.addShortcut(1,0,function () {
+    assert.equal(this,win)
+    calls.push('first')
+  })
+  const second = win.addShortcut(1,0,function () {
+    assert.equal(this,win)
+    calls.push('second')
+    return 'latest'
+  })
+  assert.equal(driver.shortcut(1,0),true)
+  assert.equal(driver.shortcut(),'latest')
+  second()
+  second()
+  assert.equal(driver.shortcut(1,0),true)
+  first()
+  assert.equal(driver.shortcut(1,0),false)
+  assert.deepEqual(calls,['second','second','first'])
+}
+console.log('PASS test shortcuts select exact keys and modifiers and release on close')

@@ -1,41 +1,92 @@
 import { h, ref, nextTick, KeepAlive } from 'vue'
 import { createTreeApp } from 'vue-nona-compat/tree-app'
-import { installQueries, useActivationScope } from 'vue-nona-compat/adapter'
+import { hostListbox, valueModel, readText, installQueries, useActivationScope } from 'vue-nona-compat/adapter'
+
+async function checkModels() {
+  const List = valueModel(hostListbox({grouped:true}), {prop:'selected', event:'select'})
+  const selected = ref('a'), calls = []
+  const items = [
+    {text:'Closed',disabled:true,options:[{options:[{value:'x'}]}]},
+    {text:'Open',options:[{value:'a'}, {value:false}]}
+  ]
+  const app = createTreeApp({render:() => h(List,{
+    items, modelValue:selected.value,
+    onSelect:value => calls.push(value),
+    'onUpdate:modelValue':value => { selected.value = value }
+  },{'list-item':({item,selected}) => h('text',null,selected ? String(item.value) : '-')})})
+  const vm = app.mount()
+  const choose = vm.$el.props.onChoose
+  if (vm.$el.props.groups[2].start !== 1 || readText(vm.$el.children[1]) !== 'a')
+    throw Error('Invalid grouped projection')
+  choose(0)
+  choose(2)
+  await app.applied()
+  choose(1)
+  if (selected.value !== false || readText(vm.$el.children[2]) !== 'false')
+    throw Error('Lost selected row after list update')
+  selected.value = 'a'
+  await app.applied()
+  const old = vm.$el.props.onChoose
+  app.unmount()
+  old(2)
+  if (calls.length !== 1 || calls[0] !== false || selected.value !== 'a')
+    throw Error('Unexpected list event')
+  console.log('PASS grouped item slots and named model listeners')
+}
 
 async function checkVisits() {
   const show = ref(true), selected = ref('first')
-  let scope, first, mounts = 0
+  const row = ref('A')
+  let scope, first, open, mounts = 0
   const Editor = {setup() {
     mounts++
     scope = useActivationScope({ invalidateOn: selected })
     first = scope.capture()
-    return () => h('text',null,'Editor')
+    return () => {
+      const wrap = scope.beginRender()
+      const id = row.value
+      return h('button', { onClick: wrap(suffix => id + suffix) }, id)
+    }
   }}
   const List = {render:() => h('text',null,'List')}
   const pages = createTreeApp({
     render:() => h(KeepAlive,null,() => h(show.value ? Editor : List))
-  })
+  }, {commit(root) {
+    const button = root.children.find(node => node.type === 'button')
+    if (button) open = button.props.onClick
+  }})
   pages.mount()
   await nextTick()
-  if (!first()) throw Error('Lost first activation')
+  if (!first() || open('!') !== 'A!') throw Error('Lost first activation')
+  const original = open
+  row.value = 'B'
+  await pages.applied()
+  if (original('!') !== undefined || open('!') !== 'B!' || !first())
+    throw Error('Unexpected handler lifetime after redraw')
+  const beforeHide = open
   show.value = false
   await nextTick()
   const hidden = scope.capture()
   if (first() || hidden()) throw Error('Inactive page accepted work')
   show.value = true
   await nextTick()
-  const current = scope.capture()
+  await pages.applied()
+  if (beforeHide('!') !== undefined || open('!') !== 'B!') throw Error('Invalid handler after return')
+  const current = scope.capture(), beforeChange = open
   if (mounts !== 1 || first() || hidden() || !current() || scope.revision !== 1)
     throw Error('Restored page accepted stale work')
   selected.value = 'second'
   selected.value = 'first'
-  if (current() || !scope.active || scope.revision !== 1)
+  if (beforeChange('!') !== undefined || current() || !scope.active || scope.revision !== 1)
     throw Error('An outdated selection survived same-tick changes')
   const last = scope.capture()
   await nextTick()
   if (!last() || current()) throw Error('Unexpected selection after update')
+  await pages.applied()
+  if (open('!') !== 'B!') throw Error('Missing current action')
   pages.unmount()
-  if (last()) throw Error('Closed page accepted work')
+  if (last() || open('!') !== undefined) throw Error('Closed page accepted work')
+  console.log('PASS render handler replacement and disposal')
 }
 
 async function checkRestart() {
@@ -102,7 +153,7 @@ const app = createTreeApp({
           if (!this.$apollo.queries.slow.loading) throw Error('Expected a queued request')
           app.unmount()
           if (this.$apollo.queries.slow || calls.length !== 1) throw Error('Pending request survived disposal')
-          checkRestart().then(checkVisits).then(() => {
+          checkModels().then(checkRestart).then(checkVisits).then(() => {
             console.log('PASS activation scope across page changes')
             console.log('PASS selection changes within a visit')
             console.log('PASS one debounced request and timer disposal')
