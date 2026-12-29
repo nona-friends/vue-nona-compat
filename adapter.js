@@ -45,12 +45,21 @@ export function useActivationScope({ invalidateOn } = {}) {
   function beginRender() {
     const current = capture()
     latest = current
-    return handler => {
+    function wrap(handler, group) {
       if (typeof handler !== 'function') throw new TypeError('Expected a render handler')
       return function (...args) {
-        if (latest === current && current()) return Reflect.apply(handler, this, args)
+        if (latest !== current || !current() || group?.used) return
+        // Consume before dispatch, including synchronous reentry and errors.
+        if (group) group.used = true
+        return Reflect.apply(handler, this, args)
       }
     }
+    const guard = handler => wrap(handler)
+    guard.once = () => {
+      const group = { used:false }
+      return handler => wrap(handler, group)
+    }
+    return guard
   }
   return {
     get active() { return state.value.active },
