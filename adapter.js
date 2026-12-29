@@ -637,11 +637,17 @@ export function installQueries(app, transport) {
       const {cache} = transport
       const hasCache = cache !== null && typeof cache === 'object'
       const canRead = typeof transport.readQuery === 'function'
-      if (hasCache || canRead) {
+      const canRefetch = typeof transport.refetchQueries === 'function'
+      if (hasCache || canRead || canRefetch) {
         const defaultClient = {}
         if (hasCache) defaultClient.cache = cache
         if (canRead) defaultClient.readQuery = args => transport.readQuery(args)
+        if (canRefetch) defaultClient.refetchQueries = args => transport.refetchQueries(args)
         this.$apollo.provider = {defaultClient, clients:{defaultClient}}
+        this.$apollo.getClient = (name = 'defaultClient') => {
+          if (name !== 'defaultClient') throw Error('Unknown query client')
+          return defaultClient
+        }
       }
       if (typeof transport.observe === 'function') {
         this.$apollo.observe = (args,refresh) => transport.observe(args,refresh)
