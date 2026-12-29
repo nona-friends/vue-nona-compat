@@ -208,6 +208,41 @@ async function checkVisits() {
   await checkDecisions()
 }
 
+async function checkPageFailure() {
+  let errors = 0, position = 1, requests = 0
+  const list = createTreeApp({
+    data:() => ({rows:[]}),
+    apollo:{rows:{query:'rows', error(){ errors++ }}},
+    render(){ return h('text',null,this.rows.join(',')) }
+  },{configure(a){
+    a.use(installQueries,{
+      query({variables}) {
+        requests++
+        if (variables?.after) return Promise.reject(Error('expired'))
+        return Promise.resolve({data:{rows:[requests]}})
+      },
+      mergePage:(_,info) => info.fetchMoreResult
+    },{fetchMoreErrors:'reject'})
+  }})
+  const vm = list.mount(), handle = vm.$apollo.queries.rows
+  await list.applied()
+  let caught = false
+  try {
+    await handle.fetchMore({variables:{after:'cursor'}})
+    position++
+  } catch (error) {
+    if (error.message !== 'expired') throw error
+    caught = true
+    handle.stop()
+  }
+  if (!caught || errors || position !== 1 || vm.rows[0] !== 1) throw Error('Page changed after failure')
+  handle.start()
+  await list.applied()
+  if (requests !== 3 || errors || handle.loading || vm.rows[0] !== 3) throw Error('Page restart failed')
+  list.unmount()
+  console.log('PASS caught page failure, retained position and query restart')
+}
+
 async function checkRestart() {
   const id = ref(1), calls = []
   let reply, released = 0
@@ -278,7 +313,7 @@ const app = createTreeApp({
           if (!this.$apollo.queries.slow.loading) throw Error('Expected a queued request')
           app.unmount()
           if (this.$apollo.queries.slow || calls.length !== 1) throw Error('Pending request survived disposal')
-          checkPlainText().then(checkModels).then(checkRestart).then(checkVisits).then(checkProjection).then(() => {
+          checkPlainText().then(checkModels).then(checkPageFailure).then(checkRestart).then(checkVisits).then(checkProjection).then(() => {
             console.log('PASS activation scope across page changes')
             console.log('PASS selection changes within a visit')
             console.log('PASS one debounced request and timer disposal')

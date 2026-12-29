@@ -1257,3 +1257,82 @@ console.log('PASS per-component query factories, reactive variables and stale re
  assert.equal(releases,3)
  console.log('PASS observer cleanup can restart a query or throw without corrupting loading')
 }
+
+// A pager may rely on catch to keep its displayed position. On the same
+// component, initial loads and refreshes still belong to the query handler.
+{
+ const rejected = Error('expired'), handled = [], pending = []
+ const spec = {query:'rows',error:e=>handled.push(e)}
+ const transport = {
+  query(args){
+   return new Promise((resolve,reject)=>pending.push({args,resolve,reject}))
+  },
+  mergePage:(prev,{fetchMoreResult})=>fetchMoreResult
+ }
+ const view = createTreeApp({
+  data:()=>({rows:[],extra:[]}), apollo:{rows:spec},
+  render(){return h('text',null,this.rows.join(','))}
+ },{configure:a=>a.use(installQueries,transport,{fetchMoreErrors:'reject'})})
+ const vm = view.mount(), rows = vm.$apollo.queries.rows
+ const answer = n => pending.shift().resolve({data:{rows:[n],extra:[n]}})
+ const more = () => rows.fetchMore({variables:{after:'cursor'}})
+ answer(1)
+ await view.applied()
+ const first = more()
+ assert.equal(more(),first)
+ pending.shift().reject(rejected)
+ await assert.rejects(first,e=>e===rejected)
+ assert.deepEqual(handled,[])
+ assert.deepEqual(vm.rows,[1])
+ const retry = more()
+ answer(2)
+ await retry
+ assert.deepEqual(vm.rows,[2])
+ const stale = more()
+ const latest = rows.refetch()
+ pending.shift().reject(rejected)
+ answer(3)
+ await Promise.all([stale,latest])
+ assert.deepEqual(vm.rows,[3])
+ const refresh = rows.refetch()
+ pending.shift().reject(rejected)
+ await refresh
+ assert.deepEqual(handled,[rejected])
+ const extra = vm.$apollo.addSmartQuery('extra',spec)
+ answer(4)
+ await view.applied()
+ const dynamic = extra.fetchMore()
+ pending.shift().reject(rejected)
+ await assert.rejects(dynamic,e=>e===rejected)
+ const late = extra.fetchMore()
+ view.unmount()
+ pending.shift().reject(rejected)
+ await late
+ assert.deepEqual(handled,[rejected])
+ // The same transport can serve an independent binding with the default
+ // behaviour. A failed initial load is always delivered to the query.
+ for(const mode of ['handle','reject']){
+  const app=createTreeApp({data:()=>({rows:[]}),render(){return h('text')}})
+  const component=app.mount(), client={...transport}, failures=[]
+  const dispose=bindQueries(component,client,
+   {rows:{query:'rows',error:e=>failures.push(e)}},{fetchMoreErrors:mode})
+  pending.shift().reject(rejected)
+  await app.applied()
+  assert.deepEqual(failures,[rejected])
+  const handle=client.queries.rows
+  const ready=handle.refetch()
+  answer(5)
+  await ready
+  const request=handle.fetchMore()
+  pending.shift().reject(rejected)
+  if(mode==='handle')await request
+  else await assert.rejects(request,e=>e===rejected)
+  assert.equal(failures.length,mode==='handle'?2:1)
+  assert.deepEqual(component.rows,[5])
+  dispose()
+  app.unmount()
+ }
+ assert.throws(()=>createTreeApp({},{configure:a=>a.use(installQueries,transport,
+  {fetchMoreErrors:'unknown'})}),/fetchMoreErrors/)
+ console.log('PASS opt-in page rejection, coalescing, retry, dynamic query, stale request and unmount')
+}
